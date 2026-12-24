@@ -273,6 +273,7 @@ The authoritative list is `backend/src/aifund/market/feature_registry.py`; this 
 | Context (`ctx.`) | `session` (UTC: ASIA 23–07, LONDON 07–12, OVERLAP 12–16, NY 16–21, OFF 21–23), `day_of_week`, `minutes_to_next_high_impact_news`, `minutes_since_last_high_impact_news` (null until Phase 8), `spread_to_atr`, `regime`, `htf_trend_score` (Σ ±1 EMA stacks over setup + context TFs), `dist_pdh_atr`, `dist_pdl_atr` (previous closed D1 bar), `open_positions_count`, `symbol_open_risk_pct`, `portfolio_heat_pct`, `consecutive_losses_symbol`, `drawdown_pct` (portfolio fields filled by the pipeline) |
 | Proposal (`prop.`) | `direction`, `setup_tag`, `llm_confidence`, `sl_atr_multiple`, `rr_target`, `htf_alignment` (`ctx.htf_trend_score` × ±1 for LONG/SHORT) — filled at rule evaluation |
 | v3 cross-asset (`xa.<instrument>.`, 2026-10-06) | Another instrument X relative to this symbol S, on `cross_asset.timeframe` (H1) bars (`market/cross_asset.py`): `ret4_z`, `ret24_z` (X's log return over 4 / 24 bars ÷ (std of its 1-bar returns over 100 bars × √n)), `ema_stack`, `dist_ema50_atr` (X's own trend), `corr100` (correlation of the pair's 1-bar returns over the last 100 bars with the same open time), `rel_ret24_z` (S's `ret24_z` − X's), `ratio_z100` (z-score of log(S/X) over the last 100 matched bars), `gap_ret_z` (X's move while S was shut: S's last gap ≥ 6 h within its last 24 bars; null otherwise) |
+| v4 (2026-12-24, roadmap 12.3) | Per-TF: `dist_ema100_atr`, `candle_streak` (signed consecutive bull/bear bars; 0 doji), `momentum_accel_atr` (2nd difference of 3-bar close return / ATR14), `sweep_high`, `sweep_low` (wick beyond prior confirmed swing closing back inside), `bos_dir` (`BULL`/`BEAR`/`NONE` close beyond prior confirmed swing), `fvg_bull_atr`, `fvg_bear_atr` (3-bar fair value gap / ATR14). Context (`ctx.`): `hour_utc` (0–23), `minutes_since_session_open`, `dist_session_vwap_atr` (UTC-day tick-volume VWAP distance / trigger ATR14), `dist_prev_session_high_atr`, `dist_prev_session_low_atr` (previous contiguous UTC session block), `est_cost_in_r` (`spread / (1.5 × trigger ATR14)`) |
 
 **Cross-asset features** (roadmap 10.2). The universe is `cross_asset.references` (data-only instruments,
 never traded) plus every traded symbol; a decision on S gets the `xa.*` features of every other instrument,
@@ -284,8 +285,9 @@ them does not match, nothing is guessed and the decision is not blocked. The eng
 (`DecisionPipeline._cross_input`) and the research study (`research/signals.CrossAssetSpec`) call the same
 function on the same closed bars. Mirrors reflect **every** instrument at once ("long S when X rises" ↔
 "short S when X falls"): X's returns and trend negate, the pair's correlation is unchanged, relative strength
-and the log-ratio negate (the latter approximately). The released v1 prompts do not see them
-(`agents/prompting.feature_table` leaves `xa.*` out); `analyst_v2` and `researcher_v2` render them.
+and the log-ratio negate (the latter approximately). The released v1/v2 prompts do not see `xa.*` or v4+
+features (`agents/prompting.feature_table` omits both); `analyst_v2` and `researcher_v2` render `xa.*` via
+`intermarket_table`.
 
 Snapshots are refused (decision outcome with reason code, no LLM call) on `INSUFFICIENT_BARS`, `FORMING_BAR`
 (a bar not closed at decision time — an upstream lookahead bug) or `STALE_DATA` (unordered/duplicate bars,

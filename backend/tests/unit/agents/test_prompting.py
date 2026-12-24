@@ -91,7 +91,8 @@ def test_the_intermarket_block_is_for_v2_only() -> None:
 
     inp = analyst_input()
     xa = {"xa.eurusd.corr100": 0.41, "xa.eurusd.ret24_z": 1.3, "xa.eurusd.ema_stack": "BULL",
-          "xa.btcusd.corr100": None, "xa.btcusd.ret24_z": None}  # fmt: skip
+          "xa.btcusd.corr100": None, "xa.btcusd.ret24_z": None,
+          "m15.dist_ema100_atr": 0.5, "ctx.hour_utc": 10}  # fmt: skip
     snap = inp.snapshot.model_copy(update={"features": {**inp.snapshot.features, **xa}})
     assert feature_table(snap) == feature_table(inp.snapshot)
     assert intermarket_table(snap) == [

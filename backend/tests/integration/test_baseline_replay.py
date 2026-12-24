@@ -420,7 +420,7 @@ async def test_cross_asset_features_reach_every_snapshot(
     with factory() as s:
         rows = s.scalars(select(FeatureSnapshotRow)).all()
     assert rows
-    assert all(r.feature_set_version == 3 for r in rows)
+    assert all(r.feature_set_version == 4 for r in rows)
     known = [r.features["xa.eurusd.ret24_z"] for r in rows]
     assert all(isinstance(v, float) for v in known)  # every decision saw a fresh EURUSD bar
     assert all(r.features["xa.eurusd.corr100"] is not None for r in rows)

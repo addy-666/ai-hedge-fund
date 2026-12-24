@@ -64,6 +64,84 @@ def session_of(moment: datetime) -> str:
     return "OFF"
 
 
+_SESSION_START_HOUR: dict[str, int] = {"ASIA": 23, "LONDON": 7, "OVERLAP": 12, "NY": 16, "OFF": 21}
+
+
+def minutes_since_session_open(moment: datetime) -> int:
+    """Elapsed minutes since the current UTC session bucket opened (wraps ASIA across midnight)."""
+    start_hour = _SESSION_START_HOUR[session_of(moment)]
+    delta_hours = (moment.hour - start_hour) % 24
+    return delta_hours * 60 + moment.minute
+
+
+def _candle_streak(o: np.ndarray, c: np.ndarray) -> int:
+    last_diff = c[-1] - o[-1]
+    if last_diff == 0:
+        return 0
+    sign = 1 if last_diff > 0 else -1
+    count = 0
+    for i in range(len(c) - 1, -1, -1):
+        diff = c[i] - o[i]
+        if (sign > 0 and diff > 0) or (sign < 0 and diff < 0):
+            count += 1
+        else:
+            break
+    return sign * count
+
+
+def _sweep(extreme: float, close: float, level: float, *, high: bool) -> bool | None:
+    if math.isnan(level):
+        return None
+    if high:
+        return bool(extreme > level and close <= level)
+    return bool(extreme < level and close >= level)
+
+
+def _bos_dir(close: float, sh_prev: float, sl_prev: float) -> str | None:
+    if math.isnan(sh_prev) and math.isnan(sl_prev):
+        return None
+    up = not math.isnan(sh_prev) and close > sh_prev
+    down = not math.isnan(sl_prev) and close < sl_prev
+    if up and not down:
+        return "BULL"
+    if down and not up:
+        return "BEAR"
+    return "NONE"
+
+
+def _session_vwap(bars: list[Bar]) -> float | None:
+    """Tick-volume-weighted typical price ``(H+L+C)/3`` across the last bar's UTC date."""
+    day = bars[-1].time.date()
+    num = den = 0.0
+    for b in reversed(bars):
+        if b.time.date() != day:
+            break
+        vol = float(b.tick_volume)
+        num += float(b.high + b.low + b.close) / 3.0 * vol
+        den += vol
+    return None if den == 0.0 else num / den
+
+
+def _prev_session_range(bars: list[Bar], tf: Timeframe) -> tuple[float, float] | None:
+    """(high, low) of the most recent contiguous UTC session block prior to the current bar's session."""
+    span = timedelta(minutes=tf.minutes)
+    current = session_of(bars[-1].time + span)
+    prev_session: str | None = None
+    hi = -math.inf
+    lo = math.inf
+    for b in reversed(bars):
+        sess = session_of(b.time + span)
+        if prev_session is None:
+            if sess == current:
+                continue
+            prev_session = sess
+        elif sess != prev_session:
+            break
+        hi = max(hi, float(b.high))
+        lo = min(lo, float(b.low))
+    return None if prev_session is None else (hi, lo)
+
+
 def _clean(value: float | None) -> float | None:
     if value is None:
         return None
@@ -117,7 +195,7 @@ def tf_features(bars: list[Bar]) -> dict[str, FeatureValue]:
     c = np.array([float(b.close) for b in bars])
     v = np.array([float(b.tick_volume) for b in bars])
 
-    e20, e50, e200 = ind.ema(c, 20), ind.ema(c, 50), ind.ema(c, 200)
+    e20, e50, e100, e200 = ind.ema(c, 20), ind.ema(c, 50), ind.ema(c, 100), ind.ema(c, 200)
     stoch_k, stoch_d = ind.slow_stochastic(h, lo, c)
     atr = ind.atr(h, lo, c, 14)
     rsi = ind.rsi(c, 14)
@@ -128,6 +206,11 @@ def tf_features(bars: list[Bar]) -> dict[str, FeatureValue]:
     body = abs(float(c[-1] - o[-1]))
     body_ratio = _ratio(body, rng)
     prev_vol = float(v[-21:-1].mean()) if len(v) > 20 else math.nan
+    sh_prev = float(sh[-2]) if len(sh) >= 2 else math.nan
+    sl_prev = float(sl[-2]) if len(sl) >= 2 else math.nan
+    accel = _ratio(float((c[-1] - c[-4]) - (c[-4] - c[-7])), a) if len(c) >= 7 else None
+    fvg_bull = _ratio(max(0.0, float(lo[-1] - h[-3])), a) if len(c) >= 3 else None
+    fvg_bear = _ratio(max(0.0, float(lo[-3] - h[-1])), a) if len(c) >= 3 else None
 
     if body_ratio is None:
         candle = None
@@ -169,6 +252,14 @@ def tf_features(bars: list[Bar]) -> dict[str, FeatureValue]:
         "stoch_d": _clean(stoch_d[-1]),
         "stoch_cross_up": _cross(stoch_k, stoch_d, up=True),
         "stoch_cross_down": _cross(stoch_k, stoch_d, up=False),
+        "dist_ema100_atr": _ratio(close - e100[-1], a),
+        "candle_streak": _candle_streak(o, c),
+        "momentum_accel_atr": accel,
+        "sweep_high": _sweep(float(h[-1]), close, sh_prev, high=True),
+        "sweep_low": _sweep(float(lo[-1]), close, sl_prev, high=False),
+        "bos_dir": _bos_dir(close, sh_prev, sl_prev),
+        "fvg_bull_atr": fvg_bull,
+        "fvg_bear_atr": fvg_bear,
     }
 
 
@@ -240,9 +331,20 @@ def build_snapshot(
         pdh = _ratio(float(prev_day.high) - close, atr_trigger)
         pdl = _ratio(close - float(prev_day.low), atr_trigger)
 
-    spread_to_atr = None
+    vwap_dist = prev_sh_dist = prev_sl_dist = None
+    if isinstance(atr_trigger, float):
+        vwap = _session_vwap(trigger)
+        if vwap is not None:
+            vwap_dist = _ratio(close - vwap, atr_trigger)
+        prev_range = _prev_session_range(trigger, trigger_tf)
+        if prev_range is not None:
+            prev_sh_dist = _ratio(prev_range[0] - close, atr_trigger)
+            prev_sl_dist = _ratio(close - prev_range[1], atr_trigger)
+
+    spread_to_atr = est_cost_in_r = None
     if tick is not None and isinstance(atr_trigger, float):
         spread_to_atr = _ratio(float(tick.spread), atr_trigger)
+        est_cost_in_r = _ratio(float(tick.spread), 1.5 * atr_trigger)
 
     adx = setup["adx14"]
     rank = setup["atr14_pct_rank100"]
@@ -267,6 +369,12 @@ def build_snapshot(
             "ctx.portfolio_heat_pct": portfolio.portfolio_heat_pct if portfolio else None,
             "ctx.consecutive_losses_symbol": portfolio.consecutive_losses_symbol if portfolio else None,
             "ctx.drawdown_pct": portfolio.drawdown_pct if portfolio else None,
+            "ctx.hour_utc": trigger_close_time.hour,
+            "ctx.minutes_since_session_open": minutes_since_session_open(trigger_close_time),
+            "ctx.dist_session_vwap_atr": vwap_dist,
+            "ctx.dist_prev_session_high_atr": prev_sh_dist,
+            "ctx.dist_prev_session_low_atr": prev_sl_dist,
+            "ctx.est_cost_in_r": est_cost_in_r,
         }
     )
     if cross_asset is not None:
