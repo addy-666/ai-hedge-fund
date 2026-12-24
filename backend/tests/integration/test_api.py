@@ -676,6 +676,32 @@ def test_loosening_the_part_b_controls_needs_a_fresh_password() -> None:
     ]
 
 
+def test_loosening_the_loss_streak_cooldown_needs_a_fresh_password() -> None:
+    """Roadmap 12.1: disabling or relaxing the consecutive-loss cooldown takes more risk."""
+    from aifund.api.routes.commands import riskier
+    from aifund.config.loader import load_trading_config
+
+    base = load_trading_config(EXAMPLE).config
+    g = base.risk.guards
+
+    def with_guards(**updates: int | None) -> Any:
+        return base.model_copy(
+            update={"risk": base.risk.model_copy(update={"guards": g.model_copy(update=updates)})}
+        )
+
+    off = with_guards(max_consecutive_losses=None, cooldown_bars_after_loss_streak=None)
+    on = with_guards(max_consecutive_losses=3, cooldown_bars_after_loss_streak=12)
+    tighter = with_guards(max_consecutive_losses=2, cooldown_bars_after_loss_streak=16)
+    more_losses = with_guards(max_consecutive_losses=4, cooldown_bars_after_loss_streak=12)
+    shorter_wait = with_guards(max_consecutive_losses=3, cooldown_bars_after_loss_streak=8)
+
+    assert riskier(off, on) == []  # turning on only tightens
+    assert riskier(on, tighter) == []  # fewer losses, longer wait: tighter
+    assert riskier(on, off) == ["risk.guards.loss_streak_cooldown turned off"]
+    assert riskier(on, more_losses) == ["risk.guards.max_consecutive_losses raised"]
+    assert riskier(on, shorter_wait) == ["risk.guards.cooldown_bars_after_loss_streak lowered"]
+
+
 def test_the_built_dashboard_is_served_with_a_spa_fallback(db_url: str, engine: Any, tmp_path: Path) -> None:
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)

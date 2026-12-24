@@ -318,8 +318,18 @@ def test_family_slots_and_the_strategy_cap(base: dict[str, Any]) -> None:
         ("risk.limits.strategy_daily_cap", {"base": 6, "max": 5}, "base must be <= max"),
         ("risk.limits.strategy_daily_cap", {"by_family_regime": {"trend": {"TREND_UP": 9}}}, "within 1..5"),
         ("risk.limits.strategy_daily_cap", {"by_family_regime": {"trend": {"SIDEWAYS": 4}}}, "TREND_UP"),
+        ("risk.guards.max_consecutive_losses", 3, "must both be set or both be null"),
+        ("risk.guards.cooldown_bars_after_loss_streak", 12, "must both be set or both be null"),
     ],
 )
 def test_part_b_settings_are_validated(base: dict[str, Any], path: str, value: Any, error: str) -> None:
     with pytest.raises(ValidationError, match=error):
         TradingConfig.model_validate(_mutated(base, path, value))
+
+
+def test_loss_streak_cooldown_pair_accepted(base: dict[str, Any]) -> None:
+    raw = _mutated(base, "risk.guards.max_consecutive_losses", 3)
+    raw = _mutated(raw, "risk.guards.cooldown_bars_after_loss_streak", 12)
+    cfg = TradingConfig.model_validate(raw)
+    assert cfg.risk.guards.max_consecutive_losses == 3
+    assert cfg.risk.guards.cooldown_bars_after_loss_streak == 12

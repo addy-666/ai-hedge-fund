@@ -275,6 +275,21 @@ symbol per day), not by shorter holds.
 | 11.9 | **The LLM's role per family**: the analyst confirms or vetoes a family's signal with regime and cross-asset context (G-LLM per family, shadow first); the researcher proposes variants of survivors only through the ledger | M | FakeLLM tests |
 | 11.10 | **Export DST fix**: convert each bar with the broker's DST rule (`engine.server_timezone`, e.g. New York + 7 h) instead of one offset; the research session calendars are then right for every season | S | Tests across both DST changes |
 
+## Phase 12 — Adaptive upgrades
+
+Cherry-picked upgrades (pure NumPy, preserving ADR 0001 and all safety invariants): executed one task at a
+time. Phase 11's long/swap export (`11.1`, `11.10`, `11.11`) and E1/E2 evidence gates remain mandatory before
+live orders.
+
+| # | Task | Size | DoD |
+|---|---|---|---|
+| 12.1 | **Consecutive-loss cooldown guard + live streak wiring** (`guards.max_consecutive_losses`, `guards.cooldown_bars_after_loss_streak`, `GuardContext.consecutive_losses`, `TradeRepository.recent_closed`, `consecutive_losses_from_history`, `ctx.consecutive_losses_symbol`, API `riskier()` check) | S | Money path tests first; 100% branch on `aifund.risk`; re-auth tested; breakeven resets; partial exits aggregated |
+| 12.2 | **Research robustness diagnostics**: Sortino ratio, recovery factor, Monte Carlo trade-order drawdown/ruin envelope, and parameter-sensitivity report in `stats.py` / `research/` / `scripts/research.py` | S | Pure NumPy, deterministic given seed; unit tests |
+| 12.3 | **`FEATURE_SET_VERSION = 4`**: session VWAP & distance, previous session H/L (Asia/London/NY), candle streak & momentum accel, entry-time sweep/FVG/BOS flags, cost-in-R, time-since-session-open / hour / dow | M | No lookahead; full mirror rules + reflected-market tests |
+| 12.4 | **Meta-labeling (Model B) + expected-net-R candidate ranker**: pure-NumPy L2-regularized Logistic Regression predicting `P(win)`, `E[net R]`, `E[MAE]`, `E[MFE]`, `E[hold]` on candidate trades inside purged chronological walk-forward (ADR before any sklearn/XGBoost) | L | Zero new deps; purged splits; beats unranked baseline OOS before promotion |
+| 12.5 | **Deterministic exit upgrades** (partial TP, swing-structure trail, setup-invalidation close): tested in `research/basket/` first; promoted to `risk/position_manager.py` only for validated upgrades | M | Walk-forward verified; 100% branch on `aifund.risk` |
+| 12.6 | **Per-strategy decay monitor + reversible hibernation ladder**: CUSUM / Page-Hinkley + live-vs-sim slippage drift moving strategies `ACTIVE` → `THROTTLED` → `SHADOW_HIBERNATION` (virtual trades continue) → `RETIRED` | M | Planted decay caught; virtual trades keep scoring hibernated strategy |
+
 ---
 
 ## Global quality gates (every phase)

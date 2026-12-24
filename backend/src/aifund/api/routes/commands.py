@@ -186,6 +186,15 @@ def riskier(old: TradingConfig, new: TradingConfig) -> list[str]:
         out.append("risk.limits.max_symbol_heat_pct raised")
     if _cap_raised(old.risk.limits.strategy_daily_cap, new.risk.limits.strategy_daily_cap):
         out.append("risk.limits.strategy_daily_cap raised")
+    old_g, new_g = old.risk.guards, new.risk.guards
+    if old_g.max_consecutive_losses is not None and old_g.cooldown_bars_after_loss_streak is not None:
+        if new_g.max_consecutive_losses is None or new_g.cooldown_bars_after_loss_streak is None:
+            out.append("risk.guards.loss_streak_cooldown turned off")
+        else:
+            if new_g.max_consecutive_losses > old_g.max_consecutive_losses:
+                out.append("risk.guards.max_consecutive_losses raised")
+            if new_g.cooldown_bars_after_loss_streak < old_g.cooldown_bars_after_loss_streak:
+                out.append("risk.guards.cooldown_bars_after_loss_streak lowered")
     if new.engine.mode is not old.engine.mode and new.engine.mode in (Mode.DEMO, Mode.LIVE):
         out.append(f"engine.mode -> {new.engine.mode.value}")
     return out
