@@ -129,6 +129,10 @@ risk:
   guards:
     cooldown_bars_after_close: 2
     cooldown_bars_after_loss: 4
+    # roadmap 12.1: extended cooldown after N consecutive net-losing closed positions (both set or both null;
+    #   e.g. 3 losses -> 12 bars). Null keeps only the single-loss cooldown above.
+    max_consecutive_losses: null
+    cooldown_bars_after_loss_streak: null
     block_if_foreign_position_on_symbol: true
     reversal_mode: close_only
     reversal_extra_confidence: 15

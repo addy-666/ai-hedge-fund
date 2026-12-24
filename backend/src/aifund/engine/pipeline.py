@@ -49,7 +49,7 @@ from aifund.domain.enums import (
     VirtualArm,
 )
 from aifund.domain.ids import new_id
-from aifund.domain.market import Bar, Position, SymbolSpec, Tick
+from aifund.domain.market import Bar, Deal, Position, SymbolSpec, Tick
 from aifund.domain.trade import gets_virtual_trade
 from aifund.domain.values import to_decimal
 from aifund.engine.calibration import CalibrationCache
@@ -68,6 +68,7 @@ from aifund.persistence.repositories.decisions import DecisionRepository
 from aifund.persistence.repositories.intents import IntentRepository
 from aifund.persistence.repositories.learning import RuleEvaluationRepository
 from aifund.persistence.repositories.market import FeatureSnapshotRepository
+from aifund.persistence.repositories.trades import TradeRepository
 from aifund.persistence.repositories.virtual import VirtualTradeRepository
 from aifund.ports.broker import BrokerError, BrokerPort, MarketDataPort
 from aifund.ports.system import ClockPort
@@ -82,6 +83,34 @@ from aifund.strategies.base import SetupDetector, TfRoles
 log = structlog.get_logger(__name__)
 BASELINE_CONFIDENCE = 70
 MAX_TICK_AGE = timedelta(seconds=60)
+
+
+def consecutive_losses_from_history(
+    closed_trades: Sequence[tuple[int, datetime, Decimal]],
+    exit_deals: Sequence[Deal],
+    open_position_ids: set[int],
+) -> int:
+    """Trailing count of consecutive net-losing closed positions (breakeven ``net >= 0`` resets).
+
+    Combines reconciled ``trades`` rows (covers history beyond the broker query window) with any
+    unreconciled finished position in ``exit_deals``. Open positions (partial closes) are excluded.
+    """
+    by_pos: dict[int, tuple[datetime, Decimal]] = {
+        pid: (closed_at, net) for pid, closed_at, net in closed_trades
+    }
+    pending: dict[int, list[Deal]] = defaultdict(list)
+    for d in exit_deals:
+        if d.position_id not in open_position_ids and d.position_id not in by_pos:
+            pending[d.position_id].append(d)
+    for pid, deals in pending.items():
+        by_pos[pid] = (max(d.time for d in deals), sum((d.net for d in deals), Decimal(0)))
+    streak = 0
+    for _, (_, net) in sorted(by_pos.items(), key=lambda kv: (kv[1][0], kv[0]), reverse=True):
+        if net < 0:
+            streak += 1
+        else:
+            break
+    return streak
 
 
 @dataclass
@@ -506,6 +535,8 @@ class DecisionPipeline:
         cross = await self._cross_input(event.symbol, bars)
         positions = await self._broker.positions()
         own = [p for p in positions if p.magic == self._cfg.engine.magic]
+        symbol_closed = await self._tx(lambda s: TradeRepository(s, self._clock).recent_closed(event.symbol))
+        symbol_loss_streak = consecutive_losses_from_history(symbol_closed, (), set())
         try:
             snapshot = build_snapshot(
                 symbol=event.symbol,
@@ -516,7 +547,9 @@ class DecisionPipeline:
                 as_of=now,
                 tick=tick,
                 min_bars=profile.bars_per_tf,
-                portfolio=PortfolioContext(len(own), 0.0, 0.0, 0, float(drawdown_pct(equity_state))),
+                portfolio=PortfolioContext(
+                    len(own), 0.0, 0.0, symbol_loss_streak, float(drawdown_pct(equity_state))
+                ),
                 news_minutes=news_minutes,
                 cross_asset=cross,
             )
@@ -784,7 +817,9 @@ class DecisionPipeline:
         tags = committee.family_tags(family) if slots else None
         position_ids = sorted({p.position_id for p in own} | {d.position_id for d in mine})
 
-        def _facts(s: Session) -> tuple[list[Direction], int, dict[int, Any], int]:
+        def _facts(
+            s: Session,
+        ) -> tuple[list[Direction], int, dict[int, Any], int, list[tuple[int, datetime, Decimal]]]:
             directions = DecisionRepository(s, self._clock).recent_directions(
                 event.symbol, roles.trigger.value, setup_tags=tags
             )
@@ -792,10 +827,11 @@ class DecisionPipeline:
             reversals = repo.count_since(event.symbol, IntentKind.REVERSE_CLOSE, day_start)
             opens = repo.filled_opens(position_ids)
             strategy_today = repo.opens_today(event.symbol, decision.setup_tag, day_start)
+            closed = TradeRepository(s, self._clock).recent_closed(event.symbol, setup_tags=tags)
             facts = {pid: (r.risk_money, r.volume, r.setup_tag) for pid, r in opens.items()}
-            return directions, reversals, facts, strategy_today
+            return directions, reversals, facts, strategy_today, closed
 
-        directions, reversals, open_facts, strategy_today = await self._tx(_facts)
+        directions, reversals, open_facts, strategy_today, closed_trades = await self._tx(_facts)
         families = {
             pid: committee.strategy_family(tag) for pid, (_, _, tag) in open_facts.items() if tag is not None
         }
@@ -807,6 +843,7 @@ class DecisionPipeline:
         bars_since = None
         if last_exit is not None:
             bars_since = int((now - last_exit.time) / timedelta(minutes=roles.trigger.minutes))
+        loss_streak = consecutive_losses_from_history(closed_trades, exits, {p.position_id for p in own})
         regime = snapshot.features.get("ctx.regime")
         cap = limits.strategy_daily_cap
         strategy_cap = cap.cap(family, regime if isinstance(regime, str) else None) if cap else None
@@ -856,6 +893,7 @@ class DecisionPipeline:
                 position_families=known,
                 trades_today_strategy=strategy_today,
                 strategy_cap=strategy_cap,
+                consecutive_losses=loss_streak,
             ),
             open_exposure=exposure,
             bucket=sym_cfg.correlation_bucket,

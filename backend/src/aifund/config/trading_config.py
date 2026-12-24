@@ -370,11 +370,19 @@ class GuardsConfig(_Strict):
     # flip-flop lock are judged within the family. Off = one engine position per symbol as before.
     family_slots: bool = False
     hedge_across_families: bool = False  # an opposite signal of another family opens a hedge (needs slots)
+    # roadmap 12.1: extended cooldown after N consecutive net-losing closed positions (both set or both null)
+    max_consecutive_losses: int | None = Field(default=None, ge=1, le=50)
+    cooldown_bars_after_loss_streak: int | None = Field(default=None, ge=1, le=1000)
 
     @model_validator(mode="after")
     def _hedge_needs_slots(self) -> Self:
         if self.hedge_across_families and not self.family_slots:
             raise ValueError("guards.hedge_across_families needs guards.family_slots")
+        if (self.max_consecutive_losses is None) != (self.cooldown_bars_after_loss_streak is None):
+            raise ValueError(
+                "guards.max_consecutive_losses and guards.cooldown_bars_after_loss_streak "
+                "must both be set or both be null"
+            )
         return self
 
 
