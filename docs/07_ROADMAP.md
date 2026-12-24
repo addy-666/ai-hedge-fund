@@ -290,6 +290,23 @@ live orders.
 | 12.5 | **Deterministic exit upgrades** (partial TP, swing-structure trail, setup-invalidation close): tested in `research/basket/` first; promoted to `risk/position_manager.py` only for validated upgrades | M | Walk-forward verified; 100% branch on `aifund.risk` |
 | 12.6 | **Per-strategy decay monitor + reversible hibernation ladder**: CUSUM / Page-Hinkley + live-vs-sim slippage drift moving strategies `ACTIVE` → `THROTTLED` → `SHADOW_HIBERNATION` (virtual trades continue) → `RETIRED` | M | Planted decay caught; virtual trades keep scoring hibernated strategy |
 
+## Phase 13 — Trading Jarvis & Autonomous Edge Factory
+
+Captures the full 5-layer autonomous Trading Jarvis plan (unified with `ADR 0001`: *"never let Jarvis modify its
+own referee"*). Executed after Phase 12; parallel operator prerequisites (`11.1`/`11.11` Windows MT5 long +
+multi-symbol + swap export, DeepSeek billing/credits + critic timeout tuning) remain outside this VM.
+
+| # | Task | Size | DoD |
+|---|---|---|---|
+| 13.1 | **Unified live runner (`11.6`–`11.7`) + export DST fix (`11.10`) + venue cost-model comparison** (raw-spread/futures/exchange spread/commission/slippage economics in research) | L | Closed-bar parity suite; DST transition tests; cost comparison report |
+| 13.2 | **Portfolio-marginal E1 gate + exit-policy search + closed-loop `researcher_v3.j2`**: reject high daily-R correlation clones vs. existing survivors; search stop/exit policies; feed `12.2` diagnostics, reviewer/auditor tags, regime gaps, and feature-idea proposals (holdout strictly hidden) | L | Correlation-clone rejection test; holdout isolation test; `released.json` updated |
+| 13.3 | **Autonomous `E1 → SHADOW_E2` incubation + dashboard approval**: auto-enroll E1-validated drafts into a live virtual-trade E2 shadow pool, score continuously, page on E2 pass; human click gates `config/playbooks/` promotion and live capital | M | E1→SHADOW_E2 integration test; dashboard approval + re-auth test |
+| 13.4 | **Continuous multi-factor regime state + crisis/execution-cost brake**: trend persistence, realized vol & vol-of-vol, cross-asset corr spike → 1.0, spread p99 & swap spike brakes (optional OOS HMM/Gaussian clustering) | M | Out-of-sample regime tests; crisis brake cuts gross heat deterministically |
+| 13.5 | **Correlation-aware risk parity (`11.8`) + bounded Bayesian/Thompson regime allocator**: inverse-vol × correlation shrinkage, slow posterior tilted by regime with strong priors and hard caps (`risk_factor <= 1`) | M | Pure NumPy; never exceeds configured caps; streak-chasing bounded |
+| 13.6 | **Macro / Event Risk Officer**: slow-cadence, prompt-injection-hardened LLM over economic calendars, CB/geopolitical events, and margin/holiday notices (`market/news.py`) emitting risk caps & event vetoes (never directional trades) | M | FakeLLM + injection-hardening tests; fail-closed caps |
+| 13.7 | **Autonomous Ops Co-Pilot**: Dashboard/Telegram daily briefings + interactive telemetry Q&A over `diagnose.py`, decay monitors, ledger diffs, shadow E2 progress, and LLM spend/credits | M | Deterministic briefing fixtures; redacted telemetry; no execution access |
+| 13.8 | *(Optional)* **Parameterized multi-bar strategy templates** (sweep→BOS/CHoCH, session breakout, displacement/FVG pullback) and/or shadow-only `analyst_v3.j2` (v4 features in `challenger` mode; not a replacement for deterministic/ML scoring) | L | Template parity tests; shadow G-LLM comparison net of LLM cost |
+
 ---
 
 ## Global quality gates (every phase)

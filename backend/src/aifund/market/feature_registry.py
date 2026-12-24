@@ -19,8 +19,10 @@ from enum import StrEnum
 
 from aifund.domain.enums import Direction, EmaStack, Regime, Timeframe
 
-FEATURE_SET_VERSION = 3  # v2 (2026-09-28): close, ema50_above_ema200, *_dist_ema50_atr, stochastics;
+FEATURE_SET_VERSION = 4  # v2 (2026-09-28): close, ema50_above_ema200, *_dist_ema50_atr, stochastics;
 #                          v3 (2026-10-06): cross-asset features xa.<instrument>.*
+#                          v4 (2026-12-24): ema100, streak, accel, sweep/BOS/FVG, VWAP,
+#                                           prev session H/L, cost-in-R, clock
 
 
 class FeatureType(StrEnum):
@@ -120,6 +122,27 @@ TF_FEATURES: tuple[tuple[str, FeatureType, str, str, tuple[str, ...] | None], ..
     ("stoch_d", _F, "0-100", "Slow Stochastics(14,3,3) %D", None),
     ("stoch_cross_up", _B, "", "%K crossed above %D on the last bar", None),
     ("stoch_cross_down", _B, "", "%K crossed below %D on the last bar", None),
+    # --- feature set v4 (roadmap 12.3)
+    ("dist_ema100_atr", _F, "ATR", "(close - EMA100) / ATR14", None),
+    ("candle_streak", _I, "bars", "signed consecutive bar direction (+bull / -bear / 0 doji)", None),
+    (
+        "momentum_accel_atr",
+        _F,
+        "ATR",
+        "((close - close[-4]) - (close[-4] - close[-7])) / ATR14",
+        None,
+    ),
+    ("sweep_high", _B, "", "high broke above prior confirmed swing high and closed <= it", None),
+    ("sweep_low", _B, "", "low broke below prior confirmed swing low and closed >= it", None),
+    (
+        "bos_dir",
+        _C,
+        "",
+        "BULL / BEAR close beyond prior confirmed swing high/low, else NONE",
+        ("BULL", "BEAR", "NONE"),
+    ),
+    ("fvg_bull_atr", _F, "ATR", "bullish 3-bar FVG size (low - high[-3]) / ATR14 if > 0 else 0", None),
+    ("fvg_bear_atr", _F, "ATR", "bearish 3-bar FVG size (low[-3] - high) / ATR14 if > 0 else 0", None),
 )
 _V2 = {
     "close",
@@ -130,6 +153,16 @@ _V2 = {
     "stoch_d",
     "stoch_cross_up",
     "stoch_cross_down",
+}
+_V4 = {
+    "dist_ema100_atr",
+    "candle_streak",
+    "momentum_accel_atr",
+    "sweep_high",
+    "sweep_low",
+    "bos_dir",
+    "fvg_bull_atr",
+    "fvg_bear_atr",
 }
 
 _M = Mirror
@@ -154,6 +187,12 @@ TF_MIRRORS: dict[str, Mirror] = {  # base name -> mirror (partners are base name
     "stoch_k": _C100, "stoch_d": _C100,
     "stoch_cross_up": _M(MirrorKind.SAME, "stoch_cross_down"),
     "stoch_cross_down": _M(MirrorKind.SAME, "stoch_cross_up"),
+    "dist_ema100_atr": _NEG, "candle_streak": _NEG, "momentum_accel_atr": _NEG,
+    "sweep_high": _M(MirrorKind.SAME, "sweep_low"),
+    "sweep_low": _M(MirrorKind.SAME, "sweep_high"),
+    "bos_dir": _CAT,
+    "fvg_bull_atr": _M(MirrorKind.SAME, "fvg_bear_atr"),
+    "fvg_bear_atr": _M(MirrorKind.SAME, "fvg_bull_atr"),
     # "close" has none: a price level does not reflect into anything meaningful
 }  # fmt: skip
 
@@ -227,6 +266,55 @@ CTX_FEATURES: tuple[FeatureSpec, ...] = (
         FeatureSource.PORTFOLIO,
     ),
     FeatureSpec("ctx.drawdown_pct", _F, "%", "equity drawdown from peak", FeatureSource.PORTFOLIO),
+    # --- feature set v4 (roadmap 12.3)
+    FeatureSpec(
+        "ctx.hour_utc",
+        _I,
+        "0-23",
+        "UTC hour of the trigger bar close",
+        FeatureSource.CONTEXT,
+        since_version=4,
+    ),
+    FeatureSpec(
+        "ctx.minutes_since_session_open",
+        _I,
+        "min",
+        "minutes since the current UTC session opened",
+        FeatureSource.CONTEXT,
+        since_version=4,
+    ),
+    FeatureSpec(
+        "ctx.dist_session_vwap_atr",
+        _F,
+        "ATR",
+        "(close - UTC-day tick-volume VWAP) / trigger ATR14",
+        FeatureSource.CONTEXT,
+        since_version=4,
+    ),
+    FeatureSpec(
+        "ctx.dist_prev_session_high_atr",
+        _F,
+        "ATR",
+        "(previous UTC session high - close) / trigger ATR14",
+        FeatureSource.CONTEXT,
+        since_version=4,
+    ),
+    FeatureSpec(
+        "ctx.dist_prev_session_low_atr",
+        _F,
+        "ATR",
+        "(close - previous UTC session low) / trigger ATR14",
+        FeatureSource.CONTEXT,
+        since_version=4,
+    ),
+    FeatureSpec(
+        "ctx.est_cost_in_r",
+        _F,
+        "R",
+        "current spread / (1.5 x trigger ATR14)",
+        FeatureSource.CONTEXT,
+        since_version=4,
+    ),
 )
 
 _CTX_MIRRORS: dict[str, Mirror] = {  # full names; portfolio features are not snapshot features (no mirror)
@@ -234,6 +322,11 @@ _CTX_MIRRORS: dict[str, Mirror] = {  # full names; portfolio features are not sn
     "ctx.minutes_since_last_high_impact_news": _SAME, "ctx.spread_to_atr": _SAME, "ctx.regime": _CAT,
     "ctx.htf_trend_score": _NEG, "ctx.dist_pdh_atr": _M(MirrorKind.SAME, "ctx.dist_pdl_atr"),
     "ctx.dist_pdl_atr": _M(MirrorKind.SAME, "ctx.dist_pdh_atr"),
+    "ctx.hour_utc": _SAME, "ctx.minutes_since_session_open": _SAME,
+    "ctx.dist_session_vwap_atr": _NEG,
+    "ctx.dist_prev_session_high_atr": _M(MirrorKind.SAME, "ctx.dist_prev_session_low_atr"),
+    "ctx.dist_prev_session_low_atr": _M(MirrorKind.SAME, "ctx.dist_prev_session_high_atr"),
+    "ctx.est_cost_in_r": _SAME,
 }  # fmt: skip
 CTX_FEATURES = tuple(replace(s, mirror=_CTX_MIRRORS.get(s.name)) for s in CTX_FEATURES)
 
@@ -329,7 +422,7 @@ def tf_feature_specs(tf: Timeframe) -> tuple[FeatureSpec, ...]:
             f"{tf.value}: {desc}",
             FeatureSource.BARS,
             cats,
-            since_version=2 if base in _V2 else 1,
+            since_version=4 if base in _V4 else 2 if base in _V2 else 1,
             mirror=_prefixed(TF_MIRRORS.get(base), p),
         )
         for base, dtype, unit, desc, cats in TF_FEATURES
@@ -365,6 +458,12 @@ def _lookup(name: str) -> FeatureSpec | None:
         return get(name)
     except KeyError:
         return None
+
+
+def feature_version(name: str) -> int | None:
+    """The feature-set version that introduced ``name``, or ``None`` if unregistered."""
+    spec = _lookup(name)
+    return None if spec is None else spec.since_version
 
 
 def mirror_of(name: str) -> tuple[str, MirrorKind] | None:
