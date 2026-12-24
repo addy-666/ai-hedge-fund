@@ -4,21 +4,24 @@ Updated by the coding agent at the end of every task.
 
 ## Current position
 
-- Phase: 12 — adaptive upgrades (`12.1` code complete on branch `phase-12.1-consecutive-loss-guard`; Phase 11
-  Part A/C merged in PRs #24/#25). The DEMO diagnosis (2026-10-16, `scripts/diagnose.py`): the engine traded
-  twice; since ~14 Oct every LLM call failed with HTTP 402 (DeepSeek balance), the shadow committee's critic
-  timed out on 91% of calls, and the analyst's rejected setups averaged −0.25R (`failure_test_2b` loses on all
-  three symbols).
+- Phase: 12 — adaptive upgrades (`12.1` in PR #26; `12.2` code complete on branch
+  `phase-12.2-research-diagnostics`, stacked on `phase-12.1-consecutive-loss-guard`; Phase 11 Part A/C merged
+  in PRs #24/#25). The DEMO diagnosis (2026-10-16, `scripts/diagnose.py`): the engine traded twice; since
+  ~14 Oct every LLM call failed with HTTP 402 (DeepSeek balance), the shadow committee's critic timed out on
+  91% of calls, and the analyst's rejected setups averaged −0.25R (`failure_test_2b` loses on all three
+  symbols).
 - Part C (pooled momentum, 11.11–11.15) code complete (merged in PR #25). Operator: re-export the universe with
   swap (`export_history.py --from 2025-07-05 --merge --server-offset-hours 3 --symbols ...`), then
   `research.py momentum --family tsmom_daily` / `intraday_momentum`.
-- Next: `12.2` research robustness diagnostics (Sortino, recovery factor, Monte Carlo, param sensitivity);
-  operator — 11.1 long history export (`--server-offset-hours 3`, see the roadmap), then
-  `research.py basket --strategy X` for each of the six ports; Part B only for what passes.
+- Next: `12.3` `FEATURE_SET_VERSION = 4` (session VWAP, prev session H/L, streak/accel, sweep/FVG/BOS flags,
+  cost-in-R, clock features); operator — 11.1 long history export (`--server-offset-hours 3`, see the
+  roadmap), then `research.py basket --strategy X` for each of the six ports; Part B only for what passes.
 - Rollout level: L0 (SIM). `python -m aifund.engine` now runs the whole engine on MT5 (DEMO/LIVE) or in SIM;
   outside SIM it refuses to start without E1 evidence for its detectors (none has any yet: run DEMO with
   `strategy.dry_run: true` or the analyst in shadow).
-- Tests: backend 1,681 passing + 2 skipped (Windows-only MQL5 constant cross-check; vault integration when vault is absent); frontend 22 Vitest + 10 Playwright (last recorded; untouched in 12.1).
+- Tests: backend 1,686 passing + 2 skipped (225 stats/research tests re-run in `12.2`, full 1,681+2 suite
+  verified in `12.1`; Windows-only MQL5 constant cross-check; vault integration when vault is absent);
+  frontend 22 Vitest + 10 Playwright (last recorded; untouched in Phase 12).
 - History: 15-month export (2025-07-05 → 2026-09-28) for XAUUSD, NAS100.r, BTCUSD (EURUSD files remain but
   the symbol was dropped from the config on 2026-09-28). M1 is capped at 99,999 bars per symbol by the
   terminal's max-bars setting (~70 days) → R.8 (kept for now, operator decision). D1 has 317–447 bars, so D1-context snapshots start only
@@ -145,6 +148,7 @@ Updated by the coding agent at the end of every task.
 | 2026-10-16 | 11.14 Clustered statistics | `stats.summarize(clusters=…)`, `cluster_bootstrap_mean_ci`, `power` (minimum detectable mean R and its annual Sharpe); `walk_forward(cluster_of=…)` | Clusters of one reproduce the plain bootstrap exactly. Correlated noise (4 symbols sharing a daily shock), 200 seeds: clustered false positives ≤ 8%, plain > 15% | — |
 | 2026-10-16 | 11.15 `research.py momentum` | `--family tsmom_daily\|intraday_momentum`, universe = `--symbols` (default every exported symbol the family can trade); in-sample row per grid point, walk-forward family row (clustered by decision date), BH, `--spend-holdout` once; report: trades/month (flagged below 100), power line, per-symbol rows, always-long / long-only / short-only / stress controls, throughput | `tsmom_daily` refuses an export without swap. Scratch run on today's export (NOT the real ledger; holdout untouched): intraday on XAUUSD + NAS100.r 42 trades/month, OOS n=372 mean +0.000R CI90 [−0.034, +0.035], 50% folds positive → FAIL; power: detectable only at annual Sharpe ≥ 1.9 — two symbols cannot judge it. `tsmom_daily` mechanics with a placeholder swap: ~21.5 segments/month per weekday symbol, ~30 on BTCUSD, Friday/holiday flattens only on the weekday symbols | Operator: export the universe with swap, then run both families on the real ledger |
 | 2026-12-23 | 12.1 Consecutive-loss cooldown + live streak | Added optional paired `guards.max_consecutive_losses` + `guards.cooldown_bars_after_loss_streak` (nullable, validated as pair), `GuardContext.consecutive_losses` (reuses `ReasonCode.COOLDOWN` so virtual trades continue; never shortens a stricter single-loss cooldown), API `riskier()` re-auth checks when turning off/loosening, `TradeRepository.recent_closed` (includes legacy `setup_tag=NULL` under family scoping, excludes `ORPHAN_CLOSED`), and `consecutive_losses_from_history` (overlays unreconciled closed positions from broker exit deals, aggregates partial exits, resets on breakeven `net >= 0`, ignores open positions). Replaced hardcoded `0` for `ctx.consecutive_losses_symbol` in `pipeline.py` | Reuses `ReasonCode.COOLDOWN` (detail names `loss streak (N)`); `ctx.consecutive_losses_symbol` reads reconciled `trades` symbol-wide without an extra broker RPC | `12.2` research robustness diagnostics (Sortino, recovery factor, Monte Carlo, parameter sensitivity) |
+| 2026-12-24 | 12.2 Research robustness diagnostics | Pure NumPy `sortino_ratio`, `recovery_factor`, `MonteCarlo` / `monte_carlo_drawdown` (seeded shuffling without replacement) in `stats.py`; `research/diagnostics.py` (`DiagnosticsReport`, `evaluate_diagnostics`, `SensitivityReport`, `parameter_sensitivity` with fragile-grid flag); emitted in `research.py` `baseline`, `basket`, and `momentum` JSON reports and console output; documented in `docs/09_RESEARCH.md` §3.1 | Diagnostic only: `Summary`, trial ledger schema, and E1/holdout rules are unchanged | `12.3` `FEATURE_SET_VERSION = 4` |
 
 ## Decisions log
 

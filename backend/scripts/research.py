@@ -63,6 +63,7 @@ from aifund.research.basket.candles import utc
 from aifund.research.basket.study import STRATEGIES, WORKSHOP_START, judge, load_symbol, study
 from aifund.research.basket.swap import SwapUnavailable
 from aifund.research.describe import Probe
+from aifund.research.diagnostics import DiagnosticsReport, evaluate_diagnostics, parameter_sensitivity
 from aifund.research.gates import e1_holdout_checks, e1_walk_forward_checks, passed, throughput
 from aifund.research.history import History
 from aifund.research.holdout import HoldoutState, ScheduleState, due, plan
@@ -265,6 +266,8 @@ def main(argv: list[str]) -> int:
     }
 
     variants: dict[str, list[SignalOutcome]] = {}
+    variant_summaries: dict[str, Any] = {}
+    variant_diags: dict[str, DiagnosticsReport] = {}
     report: dict[str, Any] = {
         "window": [start.isoformat(), holdout_start.isoformat()],
         "holdout_start": holdout_start.isoformat(),
@@ -278,6 +281,9 @@ def main(argv: list[str]) -> int:
         )
         variants[name] = outcomes
         s = summarize([o.r_net for o in outcomes], times=[o.entry_time for o in outcomes])
+        d = evaluate_diagnostics([o.r_net for o in outcomes], times=[o.entry_time for o in outcomes])
+        variant_summaries[name] = s
+        variant_diags[name] = d
         hypothesis = {
             **base,
             "detector": args.detector,
@@ -286,12 +292,16 @@ def main(argv: list[str]) -> int:
         }
         ledger.record(hypothesis=hypothesis, symbols=symbols, start=start, end=holdout_start, split=Split.IN_SAMPLE,
                       origin=Origin.GRID, data_fingerprint=fingerprint, summary=s, now=now)  # fmt: skip
-        report["variants"][name] = {"in_sample": s.render(), "per_symbol": meta}
+        report["variants"][name] = {"in_sample": s.render(), "diagnostics": d.to_dict(), "per_symbol": meta}
         print(f"  in-sample (diagnostic only): {s.render()}", flush=True)
 
     wf = walk_forward(
         variants, start=start, end=holdout_start, folds=rc.folds, min_train_signals=rc.min_train_signals
     )
+    oos_diag = evaluate_diagnostics(
+        [o.r_net for o in wf.out_of_sample], times=[o.entry_time for o in wf.out_of_sample]
+    )
+    sens = parameter_sensitivity(variant_summaries, variant_diagnostics=variant_diags)
     family = {**base, "family": args.detector, "version": detector_cls.version,
               "grid": {n: asdict(p) for n, p in grid.items()}, "selection": f"walk-forward best mean, min {rc.min_train_signals}"}  # fmt: skip
     ledger.record(hypothesis=family, symbols=symbols, start=start, end=holdout_start, split=Split.WALK_FORWARD,
@@ -310,6 +320,8 @@ def main(argv: list[str]) -> int:
         print(f"  fold {f.index}: {f.test_start:%Y-%m-%d} -> {f.test_end:%Y-%m-%d}  chose {f.chosen:<12} "
               f"in-sample {f.in_sample.n} sig {f.in_sample.mean:+.3f}R | out-of-sample {len(f.out_of_sample)} sig {oos}")  # fmt: skip
     print(f"  OUT-OF-SAMPLE: {wf.summary.render()}; positive folds {wf.positive_fold_share:.0%}")
+    print(f"robustness: {oos_diag.render()}")
+    print(f"sensitivity: {sens.render()}")
     print(f"throughput (default variant): {tp.render()}")
     print("gate E1 (walk-forward part):")
     for c in checks:
@@ -323,6 +335,8 @@ def main(argv: list[str]) -> int:
                       for f in wf.folds],
             "monthly": wf.summary.monthly,
         },
+        diagnostics=oos_diag.to_dict(),
+        sensitivity=sens.to_dict(),
         throughput={"signals_per_month": tp.signals_per_month, "months_to": tp.months_to, "too_slow": tp.too_slow},
         e1_walk_forward=[asdict(c) for c in checks], survives_fdr=survives, holdout=None,
     )  # fmt: skip
@@ -454,6 +468,18 @@ def basket(args: argparse.Namespace) -> int:
         print("no data before --until: export older history first (roadmap 11.1)")
         return 0
     wf = judge(clean, start, until, folds=rc.folds, min_train_signals=rc.min_train_signals)
+    oos_diag = evaluate_diagnostics(
+        [o.r_net for o in wf.out_of_sample], times=[o.entry_time for o in wf.out_of_sample]
+    )
+    clean_summaries = {
+        name: summarize([o.r_net for o in items], times=[o.entry_time for o in items])
+        for name, items in clean.items()
+    }
+    clean_diags = {
+        name: evaluate_diagnostics([o.r_net for o in items], times=[o.entry_time for o in items])
+        for name, items in clean.items()
+    }
+    sens = parameter_sensitivity(clean_summaries, variant_diagnostics=clean_diags)
     family = {
         "basket": args.strategy,
         "variants": {n: v.params() for n, v in variants.items()},
@@ -483,6 +509,8 @@ def basket(args: argparse.Namespace) -> int:
             f"{len(f.out_of_sample)} trades {oos}"
         )
     print(f"  RESULT: {wf.summary.render()}; positive segments {wf.positive_fold_share:.0%}")
+    print(f"robustness: {oos_diag.render()}")
+    print(f"sensitivity: {sens.render()}")
     for c in checks:
         print(f"  [{'x' if c.passed else ' '}] {c.name}: {c.detail}")
     print(
@@ -505,6 +533,8 @@ def basket(args: argparse.Namespace) -> int:
                 for f in wf.folds
             ],
         },
+        diagnostics=oos_diag.to_dict(),
+        sensitivity=sens.to_dict(),
         checks=[asdict(c) for c in checks],
         survives_fdr=survives,
         passed=passed(checks),
@@ -665,16 +695,25 @@ def momentum(args: argparse.Namespace) -> int:
         "variants": {},
     }
     outs: dict[str, list[SignalOutcome]] = {}
+    variant_summaries: dict[str, Any] = {}
+    variant_diags: dict[str, DiagnosticsReport] = {}
     for name, strategy in variants.items():
         outs[name] = mom.pooled(
             strategy, universe, costs=costs, offset=offset, start=start, end=holdout_start
         )
         s = clustered(outs[name])
+        d = evaluate_diagnostics([o.r_net for o in outs[name]], times=[o.entry_time for o in outs[name]])
+        variant_summaries[name] = s
+        variant_diags[name] = d
         hypothesis = {"momentum": strategy.name, "version": strategy.version, "params": strategy.params(),
                       "symbols": symbols}  # fmt: skip
         ledger.record(hypothesis=hypothesis, symbols=symbols, start=start, end=holdout_start, split=Split.IN_SAMPLE,
                       origin=Origin.OPERATOR, data_fingerprint=fingerprint, summary=s, now=now)  # fmt: skip
-        report["variants"][name] = {"params": strategy.params(), "in_sample": s.render()}
+        report["variants"][name] = {
+            "params": strategy.params(),
+            "in_sample": s.render(),
+            "diagnostics": d.to_dict(),
+        }
         print(f"  {name}: in-sample (diagnostic only): {s.render()}", flush=True)
 
     wf = walk_forward(outs, start=start, end=holdout_start, folds=rc.folds, min_train_signals=rc.min_train_signals,
@@ -694,6 +733,8 @@ def momentum(args: argparse.Namespace) -> int:
     began = min((o.entry_time for o in picked), default=holdout_start)
     rate = mom.per_month(len(picked), began, holdout_start)
     oos = wf.out_of_sample
+    oos_diag = evaluate_diagnostics([o.r_net for o in oos], times=[o.entry_time for o in oos])
+    sens = parameter_sensitivity(variant_summaries, variant_diagnostics=variant_diags)
     pw = power([o.r_net for o in oos], [mom.date_cluster(o) for o in oos],
                clusters_per_year=mom.clusters_per_year(oos))  # fmt: skip
     always_long = mom.pooled(variants[chosen], universe, costs=costs, offset=offset, start=start,
@@ -719,6 +760,8 @@ def momentum(args: argparse.Namespace) -> int:
         print(f"  fold {f.index}: {f.test_start:%Y-%m-%d} -> {f.test_end:%Y-%m-%d}  chose {f.chosen:<8} "
               f"in-sample {f.in_sample.n} {f.in_sample.mean:+.3f}R | out-of-sample {len(f.out_of_sample)} {mean}")  # fmt: skip
     print(f"  OUT-OF-SAMPLE: {wf.summary.render()}; positive folds {wf.positive_fold_share:.0%}")
+    print(f"robustness: {oos_diag.render()}")
+    print(f"sensitivity: {sens.render()}")
     if pw is not None:
         print(f"  power: {pw.render()}")
     target = mom.TARGET_TRADES_PER_MONTH
@@ -744,6 +787,8 @@ def momentum(args: argparse.Namespace) -> int:
                       for f in wf.folds],
             "monthly": wf.summary.monthly,
         },
+        diagnostics=oos_diag.to_dict(),
+        sensitivity=sens.to_dict(),
         power=None if pw is None else asdict(pw),
         trades_per_month=rate, below_frequency_target=rate < target,
         per_symbol=per_symbol, controls={k: v.render() for k, v in controls.items()},
