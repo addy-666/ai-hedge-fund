@@ -75,6 +75,10 @@ def test_baseline_study_records_every_trial_and_fails_honestly(
     assert data["survives_fdr"] is False
     assert data["holdout"] is None
     assert data["throughput"]["too_slow"] is True
+    assert "diagnostics" in data
+    assert "sensitivity" in data
+    assert "robustness:" in printed
+    assert "sensitivity:" in printed
 
 
 @pytest.mark.parametrize("detector", ["nr7_breakout", "failure_test_2b", "sr_fade_range"])
@@ -250,6 +254,10 @@ def test_basket_judges_the_pre_registered_window(
     data = json.loads(report.read_text())
     assert data["passed"] is False
     assert len(data["pre_registered"]["segments"]) == 5  # folds + 1
+    assert "diagnostics" in data
+    assert "sensitivity" in data
+    assert "robustness:" in printed
+    assert "sensitivity:" in printed
 
 
 def test_basket_walks_forward_over_declared_variants(export: Path, tmp_path: Path) -> None:

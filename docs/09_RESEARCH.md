@@ -96,6 +96,21 @@ dropped, then the grid's first) is chosen on all data before the window and eval
 concatenated out-of-sample R series is the result; the report also shows per-fold means and the share of
 positive folds. A grid of one point is a plain out-of-sample split.
 
+### 3.1 Robustness diagnostics (roadmap 12.2) — `stats.py`, `research/diagnostics.py`
+
+Diagnostic only (never alters gate E1, ledger trials, or holdout rules), emitted by `research.py` `baseline`,
+`basket`, and `momentum`:
+
+- **Sortino ratio** (per trade, `target = 0`): `(mean(r) - target) / sqrt(mean(min(r - target, 0)^2))` over
+  all `n` outcomes (`None` if empty or zero downside deviation).
+- **Recovery factor**: `sum(r) / max_drawdown` on the time-ordered R curve (`None` if empty or zero drawdown).
+- **Monte Carlo drawdown & ruin envelope**: shuffles the time-ordered R sample *without replacement* (preserving
+  total R while measuring sequence risk; default 2,000 seeded shuffles) and reports `dd_p50`, `dd_p95`,
+  `dd_p99`, `dd_max`, and `ruin_prob = P(max_dd >= ruin_threshold_r)` (default `10.0R`).
+- **Parameter sensitivity**: across all populated variants (`n > 0`) in the declared grid, reports
+  `positive_share`, `mean_spread` (`max - min`), `mean_std`, `median_mean`, `best_variant`, `worst_variant`,
+  and `fragile` (`True` when `n_variants >= 2`, `positive_share < 0.5`, and `median_mean <= 0`).
+
 ## 4. Trial ledger — `research/ledger.py`
 
 Append-only JSON lines under `<repo>/data/research/ledger.jsonl` (research artefact, not engine state; it is

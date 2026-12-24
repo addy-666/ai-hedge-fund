@@ -285,3 +285,103 @@ def permutation_z_p_lower(x: Sequence[float] | np.ndarray, mask: Sequence[bool] 
     gaps = np.diff(np.unique(arr))
     half_step = float(gaps.min()) * scale / 2  # continuity correction: R outcomes cluster at -1R, +rr...
     return 0.5 * math.erfc(-(effect + half_step) / sd / math.sqrt(2))  # Φ((effect + step/2) / sd)
+
+
+# ---------------------------------------------------------------- robustness diagnostics (roadmap 12.2)
+
+
+def _max_drawdown(x: np.ndarray) -> float:
+    curve = np.cumsum(x)
+    peaks = np.maximum(0.0, np.maximum.accumulate(curve))
+    return float(np.max(peaks - curve))
+
+
+def sortino_ratio(r: Sequence[float | Decimal], *, target: float = 0.0) -> float | None:
+    """Per-trade Sortino ratio: ``(mean - target) / sqrt(mean(min(r - target, 0)^2))`` over all trades.
+
+    Returns ``None`` when the sample is empty or downside deviation is zero.
+    """
+    x = np.array([float(v) for v in r], dtype=float)
+    if len(x) == 0:
+        return None
+    excess = x - target
+    downside = np.minimum(excess, 0.0)
+    downside_dev = math.sqrt(float(np.mean(downside * downside)))
+    if downside_dev == 0.0:
+        return None
+    return float(np.mean(excess) / downside_dev)
+
+
+def recovery_factor(r: Sequence[float | Decimal], *, times: Sequence[datetime] | None = None) -> float | None:
+    """Cumulative net R divided by max drawdown in R (in time order when ``times`` is given).
+
+    Returns ``None`` when the sample is empty or max drawdown is zero.
+    """
+    if times is not None and len(times) != len(r):
+        raise ValueError("times and r must have the same length")
+    x = np.array([float(v) for v in r], dtype=float)
+    if len(x) == 0:
+        return None
+    ordered = x[np.argsort(np.array([t.timestamp() for t in times]))] if times is not None else x
+    dd = _max_drawdown(ordered)
+    if dd == 0.0:
+        return None
+    return float(np.sum(ordered) / dd)
+
+
+@dataclass(frozen=True)
+class MonteCarlo:
+    """Trade-order randomization envelope (sampling without replacement preserves total R)."""
+
+    observed_max_dd: float
+    dd_p50: float
+    dd_p95: float
+    dd_p99: float
+    dd_max: float
+    ruin_threshold_r: float
+    ruin_prob: float  # share of shuffled paths hitting max DD >= ruin_threshold_r
+
+    def render(self) -> str:
+        return (
+            f"MC_DD p50={self.dd_p50:.2f}R p95={self.dd_p95:.2f}R p99={self.dd_p99:.2f}R "
+            f"max={self.dd_max:.2f}R ruin(>={self.ruin_threshold_r:.1f}R)={self.ruin_prob:.1%}"
+        )
+
+
+def monte_carlo_drawdown(
+    r: Sequence[float | Decimal],
+    *,
+    seed: int = 0,
+    resamples: int = 2000,
+    ruin_threshold_r: float = 10.0,
+) -> MonteCarlo | None:
+    """Shuffle ``r`` without replacement ``resamples`` times to bound sequence-risk drawdown."""
+    if resamples < 1:
+        raise ValueError(f"resamples must be >= 1, got {resamples}")
+    if ruin_threshold_r <= 0:
+        raise ValueError(f"ruin_threshold_r must be > 0, got {ruin_threshold_r}")
+    x = np.array([float(v) for v in r], dtype=float)
+    n = len(x)
+    if n < 2:
+        return None
+    observed = _max_drawdown(x)
+    rng = np.random.default_rng(seed)
+    dds = np.empty(resamples, dtype=float)
+    done = 0
+    while done < resamples:
+        k = min(CHUNK, resamples - done)
+        perms = rng.permuted(np.broadcast_to(x, (k, n)), axis=1)
+        curves = np.cumsum(perms, axis=1)
+        peaks = np.maximum(0.0, np.maximum.accumulate(curves, axis=1))
+        dds[done : done + k] = np.max(peaks - curves, axis=1)
+        done += k
+    p50, p95, p99 = (float(v) for v in np.percentile(dds, [50, 95, 99]))
+    return MonteCarlo(
+        observed_max_dd=observed,
+        dd_p50=p50,
+        dd_p95=p95,
+        dd_p99=p99,
+        dd_max=float(np.max(dds)),
+        ruin_threshold_r=ruin_threshold_r,
+        ruin_prob=float(np.mean(dds >= ruin_threshold_r)),
+    )
