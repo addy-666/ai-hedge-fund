@@ -4,25 +4,24 @@ Updated by the coding agent at the end of every task.
 
 ## Current position
 
-- Phase: 12 — adaptive upgrades **CODE COMPLETE** (`12.1` PR #26, `12.2` PR #27, `12.3` PR #28, `12.4` PR #29,
-  `12.5` PR #30, `12.6` on `phase-12.6-decay-hibernation` stacked on `phase-12.5-exit-upgrades`; Phase 11 Part
-  A/C merged in PRs #24/#25). The DEMO diagnosis (2026-10-16, `scripts/diagnose.py`): the engine traded twice;
-  since ~14 Oct every LLM call failed with HTTP 402 (DeepSeek balance), the shadow committee's critic timed out
-  on 91% of calls, and the analyst's rejected setups averaged −0.25R (`failure_test_2b` loses on all three
-  symbols).
+- Phase: **Phase 12 (`12.1`–`12.6`) + Phase 13 core (`13.1`–`13.7`) + ADR 0002 CODE COMPLETE** (stacked PRs
+  `#26`–`#39`; Phase 11 Part A/C merged in PRs `#24`/`#25`). The DEMO diagnosis (2026-10-16,
+  `scripts/diagnose.py`): the engine traded twice; since ~14 Oct every LLM call failed with HTTP 402 (DeepSeek
+  balance), the shadow committee's critic timed out on 91% of calls, and the analyst's rejected setups averaged
+  −0.25R (`failure_test_2b` loses on all three symbols).
 - Part C (pooled momentum, 11.11–11.15) code complete (merged in PR #25). Operator: re-export the universe with
   swap (`export_history.py --from 2025-07-05 --merge --server-offset-hours 3 --symbols ...`), then
   `research.py momentum --family tsmom_daily` / `intraday_momentum`.
-- Next: **Phase 13** (Trading Jarvis & Autonomous Edge Factory: `13.1`–`13.8`, recorded in
-  `docs/07_ROADMAP.md`), starting with `13.1` (export DST fix `11.10`, venue cost-model comparison, unified
-  live runner `11.6`–`11.7`); operator — 11.1/11.11 long + swap export (`--server-offset-hours 3`), DeepSeek
-  billing/timeout tuning, then `research.py basket --strategy X` and `momentum`.
-- Rollout level: L0 (SIM). `python -m aifund.engine` now runs the whole engine on MT5 (DEMO/LIVE) or in SIM;
-  outside SIM it refuses to start without E1 evidence for its detectors (none has any yet: run DEMO with
-  `strategy.dry_run: true` or the analyst in shadow).
-- Tests: backend 1,709 passing + 2 skipped (4 new decay tests at 100% branch coverage in `12.6`; full 1,681+2
-  suite verified in `12.1`; Windows-only MQL5 constant cross-check; vault integration when vault is absent);
-  frontend 22 Vitest + 10 Playwright (last recorded; untouched in Phase 12).
+- Next: operator actions outside this VM — merge stacked PRs `#26`–`#39`, run Windows MT5 long + multi-symbol
+  + swap export (`11.1`/`11.11`, `--server-offset-hours 3`), top up DeepSeek credits & tune critic timeouts,
+  run `research.py basket --strategy X` / `momentum`, and optionally add `13.8` stateful strategy templates or
+  `analyst_v3.j2` shadow experiment once real-data runs exist.
+- Rollout level: L0 (SIM). `python -m aifund.engine` runs on MT5 (DEMO/LIVE) or SIM; under **ADR 0002**,
+  E1/E2/G-LLM remain enabled on `LIVE` by default with lightened thresholds (`demo_orders_without_evidence`
+  waives DEMO; opt-in `engine.bypass_evidence_gates: true` waives any mode with re-auth + CRITICAL boot alert).
+- Tests: backend 1,738 passing + 2 skipped (each new Phase 12/13 module verified individually at **100%**
+  branch coverage; full 1,681+2 suite verified in `12.1`; CI runs full sharded suite + coverage gate);
+  frontend 22 Vitest + 10 Playwright (last recorded; untouched in Phases 12–13).
 - History: 15-month export (2025-07-05 → 2026-09-28) for XAUUSD, NAS100.r, BTCUSD (EURUSD files remain but
   the symbol was dropped from the config on 2026-09-28). M1 is capped at 99,999 bars per symbol by the
   terminal's max-bars setting (~70 days) → R.8 (kept for now, operator decision). D1 has 317–447 bars, so D1-context snapshots start only
@@ -161,6 +160,7 @@ Updated by the coding agent at the end of every task.
 | 2026-12-25 | ADR 0002 Evidence policy | Kept E1/E2/G-LLM enforced on `LIVE` by default; lightened defaults (`fdr_q` 0.15, `min_oos_signals` 80, `min_positive_fold_share` 0.5, `min_holdout_signals` 30, `min_forward_signals` 30, `min_paired_signals` 60) in `ResearchConfig`/`IncubationConfig`; added opt-in `engine.bypass_evidence_gates: false` (re-auth required in `commands.py`, `CRITICAL` boot event/alert in `app.py`, `evidence_override` flag in `/api/system`); hard `risk/` limits always active | `demo_orders_without_evidence` retained for DEMO-only override | `13.5` Risk parity (`11.8`) + bounded Bayesian regime allocator |
 | 2026-12-25 | 13.5 Risk parity + Bayesian allocator | Pure `risk/allocator.py` (`AllocatorConfig`, `AllocationResult`, `risk_parity_weights`, `bayesian_regime_tilts`, `allocate_risk_factors`): inverse-vol × correlation-shrinkage weights (`sum <= 1.0`, `ROUND_DOWN`), strong-prior Bayesian regime tilts bounded in `[min_factor, max_factor]`, composed with `engine/decay.py` health and `market/market_state.py` crisis heat scale | Pure module; never upsizes above configured risk caps | `13.6` Macro / Event Risk Officer |
 | 2026-12-25 | 13.6 Macro / Event Risk Officer | Added `agents/macro_officer.py` (`sanitize_untrusted_text`, strict non-directional `MacroRiskDirective`, `MacroRiskOfficer`): strips control chars and redacts prompt-injection phrases; `extra="forbid"` bans trade directions; `risk_scale` bounded in `[0, 1]`; fails closed to `0.5x` on provider/JSON/schema errors | Standalone agent (calendar/headline ingestion wired when news feed enabled) | `13.7` Autonomous Ops Co-Pilot |
+| 2026-12-25 | 13.7 Autonomous Ops Co-Pilot | Added read-only `engine/copilot.py` (`OpsTelemetry`, `DailyBriefing`, `redact_secrets`, `build_daily_briefing`, `answer_ops_question`): secret-redacted Markdown daily briefings and deterministic topic-routed Q&A across crisis brake (`13.4`), decay/hibernation (`12.6`), incubation/E2 (`13.3`), LLM spend, and ADR 0002 bypass state | Zero execution/broker imports; ready for Dashboard/Telegram delivery | Operator exports (`11.1`/`11.11`), DeepSeek credits, optional `13.8` |
 
 ## Decisions log
 
