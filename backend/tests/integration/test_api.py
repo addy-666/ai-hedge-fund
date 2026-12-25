@@ -212,6 +212,7 @@ def test_read_contracts_on_a_seeded_database(
         "critic_v1.j2",
         "researcher_v1.j2",
         "researcher_v2.j2",
+        "researcher_v3.j2",
         "reviewer_v1.j2",
         "specialist_v1.j2",
     ]
@@ -673,6 +674,10 @@ def test_loosening_the_part_b_controls_needs_a_fresh_password() -> None:
     on = base.model_copy(update={"engine": demo.model_copy(update={"demo_orders_without_evidence": True})})
     assert riskier(base.model_copy(update={"engine": demo}), on) == [
         "engine.demo_orders_without_evidence turned on"
+    ]
+    bypass_on = base.model_copy(update={"engine": demo.model_copy(update={"bypass_evidence_gates": True})})
+    assert riskier(base.model_copy(update={"engine": demo}), bypass_on) == [
+        "engine.bypass_evidence_gates turned on"
     ]
 
 

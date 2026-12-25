@@ -28,7 +28,7 @@ class IncubationStatus(StrEnum):
 
 @dataclass(frozen=True)
 class IncubationConfig:
-    min_forward_signals: int = 50
+    min_forward_signals: int = 30
     min_forward_mean_r: float = 0.0
     min_ci_low_r: float | None = None
     seed: int = 0

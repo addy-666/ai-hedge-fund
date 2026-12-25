@@ -307,24 +307,36 @@ class Engine:
             "Engine restarted",
             f"{persisted.value} -> {self.state.state.value} ({self.cfg.engine.mode.value})",
         )
-        if self.cfg.engine.demo_orders_without_evidence:  # the config allows it in DEMO only (10.11)
-            await self._record_override()
+        if self.cfg.engine.bypass_evidence_gates:
+            await self._record_override(bypass_all=True)
+        elif self.cfg.engine.demo_orders_without_evidence:  # the config allows it in DEMO only (10.11)
+            await self._record_override(bypass_all=False)
         return self.state.state
 
-    async def _record_override(self) -> None:
-        """Say loudly, on every boot, that DEMO orders run without research evidence (roadmap 10.11)."""
-        detail = (
-            "engine.demo_orders_without_evidence: DEMO orders for detectors without E1 evidence and an "
-            "analyst without a G-LLM sign-off. Never valid in LIVE."
-        )
+    async def _record_override(self, *, bypass_all: bool = False) -> None:
+        """Say loudly, on every boot, that orders run without research evidence."""
+        if bypass_all:
+            detail = (
+                "engine.bypass_evidence_gates: E1/E2/G-LLM bypassed by explicit operator opt-in "
+                f"(mode={self.cfg.engine.mode.value}, ADR 0002). Hard risk limits remain enforced."
+            )
+            severity = Severity.CRITICAL
+            title = f"Evidence gates BYPASSED ({self.cfg.engine.mode.value})"
+        else:
+            detail = (
+                "engine.demo_orders_without_evidence: DEMO orders for detectors without E1 evidence and an "
+                "analyst without a G-LLM sign-off. Never valid in LIVE."
+            )
+            severity = Severity.WARN
+            title = "Evidence override ON (DEMO)"
 
         def record() -> None:
             with unit_of_work(self.factory) as s:
-                EventRepository(s, self.clock).append(OVERRIDE_EVENT, Severity.WARN, {"detail": detail})
+                EventRepository(s, self.clock).append(OVERRIDE_EVENT, severity, {"detail": detail})
 
         await asyncio.to_thread(record)
-        log.warning("evidence.override", detail=detail)
-        await self.notifier.notify(Severity.WARN, "Evidence override ON (DEMO)", detail)
+        log.warning("evidence.override", detail=detail, bypass_all=bypass_all)
+        await self.notifier.notify(severity, title, detail)
 
     # ------------------------------------------------------------------ loops (docs/01 §6)
 

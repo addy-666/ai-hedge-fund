@@ -73,6 +73,7 @@ RISKIER_WHEN_TRUE = (
     "engine.allow_live",
     "strategy.analyst_orders",
     "engine.demo_orders_without_evidence",  # roadmap 10.11
+    "engine.bypass_evidence_gates",  # ADR 0002
     "risk.guards.family_slots",  # 10.8: more than one position per symbol
     "risk.guards.hedge_across_families",
 )
