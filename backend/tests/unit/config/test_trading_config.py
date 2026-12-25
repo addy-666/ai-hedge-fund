@@ -284,6 +284,16 @@ def test_the_challenger_prompt(base: dict[str, Any]) -> None:
     assert TradingConfig.model_validate(off).strategy.challenger_prompt_version == 2
 
 
+def test_freeform_shadow_config(base: dict[str, Any]) -> None:
+    cfg = TradingConfig.model_validate(base)
+    assert cfg.strategy.freeform_shadow_enabled is False
+    assert cfg.strategy.freeform_prompt_version == 1
+    enabled = _mutated(base, "strategy.freeform_shadow_enabled", True)
+    assert TradingConfig.model_validate(enabled).strategy.freeform_shadow_enabled is True
+    off = _mutated(_mutated(enabled, "strategy.analyst_enabled", False), "strategy.baseline_enabled", True)
+    assert TradingConfig.model_validate(off).strategy.freeform_shadow_enabled is True
+
+
 # ---------------------------------------------------------------- Part B (roadmap 10.8-10.11)
 
 

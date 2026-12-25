@@ -110,3 +110,44 @@ def test_the_intermarket_block_is_for_v2_only() -> None:
     assert "how XAUUSD and it moved together" in user.content
     (_, empty) = PromptLibrary().render("analyst", 2, analyst.context(inp)).messages
     assert "(no other markets)" in empty.content
+
+
+def test_full_feature_table_and_analyst_open_v1() -> None:
+    from dataclasses import replace
+
+    from aifund.agents.prompting import feature_table, full_feature_table
+
+    inp = analyst_input([])
+    extra = {
+        "m15.dist_ema100_atr": 0.5,
+        "ctx.hour_utc": 10,
+        "xa.eurusd.corr100": 0.41,
+        "xa.eurusd.ret24_z": 1.3,
+    }
+    snap = inp.snapshot.model_copy(update={"features": {**inp.snapshot.features, **extra}})
+    inp_full = replace(inp, snapshot=snap)
+    assert "dist_ema100_atr" not in feature_table(snap)
+    assert "hour_utc" not in feature_table(snap)
+    table = full_feature_table(snap)
+    assert "dist_ema100_atr=0.5" in table
+    assert "hour_utc=10" in table
+    assert "xa." not in table.lower()
+
+    open_analyst = Analyst(
+        llm=None,  # type: ignore[arg-type]
+        cfg=CFG,
+        playbooks=PLAYBOOKS,
+        version=1,
+        require_setup=False,
+        prompt="analyst_open",
+        agent="freeform",
+    )
+    rendered = PromptLibrary().render("analyst_open", 1, open_analyst.context(inp_full))
+    system, user = (m.content for m in rendered.messages)
+    assert "JSON" in system
+    assert "SHADOW" in system
+    assert "dist_ema100_atr=0.5" in user
+    assert "hour_utc=10" in user
+    assert "INTERMARKET" in user
+    assert "EURUSD: corr100=0.41 ret24_z=1.3" in user
+    assert "(none detected)" in user

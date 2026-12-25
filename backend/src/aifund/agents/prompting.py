@@ -111,6 +111,19 @@ def feature_table(snapshot: FeatureSnapshot) -> str:
     return "\n".join(f"{p.upper()}: {' '.join(groups[p])}" for p in order)
 
 
+def full_feature_table(snapshot: FeatureSnapshot) -> str:
+    """Like ``feature_table``, but includes v4+ features (still omits ``xa.*``, rendered by
+    ``intermarket_table``). Used by open-ended exploratory prompts (``analyst_open_v1+``)."""
+    groups: dict[str, list[str]] = {}
+    for key in sorted(snapshot.features):
+        prefix, _, name = key.partition(".")
+        if prefix == XA_PREFIX:
+            continue
+        groups.setdefault(prefix, []).append(f"{name}={fmt(snapshot.features[key])}")
+    order = sorted(groups, key=lambda p: (p in ("ctx", "prop"), p))
+    return "\n".join(f"{p.upper()}: {' '.join(groups[p])}" for p in order)
+
+
 def intermarket_table(snapshot: FeatureSnapshot) -> list[str]:
     """One line per other instrument: ``EURUSD: corr100=0.41 ema_stack=BULL ret24_z=1.3 ...``, or
     ``EURUSD: closed (no fresh bars)`` when every value is null. Empty without cross-asset features."""

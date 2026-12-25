@@ -76,3 +76,15 @@ class ContenderBar:
     contender_direction: str | None
     analyst_cost_usd: Decimal
     contender_cost_usd: Decimal
+
+
+@dataclass(frozen=True)
+class FreeformOutcome:
+    """One closed SHADOW_FREEFORM virtual trade for offline cluster distillation (roadmap 13.8)."""
+
+    setup_tag: str
+    direction: str  # LONG | SHORT
+    symbol: str
+    r_multiple: Decimal
+    regime: str | None = None
+    session: str | None = None
