@@ -134,6 +134,23 @@ introducing `scikit-learn` or `XGBoost`):
   meta-filtered OOS series beats the unranked baseline (`filtered_n >= min_oos_signals`,
   `filtered_mean > baseline_mean`, `filtered_mean > 0`, `positive_fold_share >= min_positive_fold_share`).
 
+### 3.3 Deterministic exit upgrades (roadmap 12.5) — `research/basket/exits.py`
+
+Research-first exit overlays on top of `research/basket/harness.py` (all strictly closed-bar causal; no
+money-path edits to `risk/position_manager.py` until a policy passes real-data walk-forward validation):
+
+- **Partial TP** (`partial_tp_r`, `partial_tp_fraction`, `move_sl_to_be_after_partial`): checks SL first on
+  every bar; books the slice at `+partial_tp_r` once touched; break-even tightening activates on the *next*
+  bar so intrabar pullback ordering is never guessed.
+- **Swing-structure trail** (`swing_side`, `swing_buffer_r`): reuses `market/indicators.confirmed_swings`
+  strictly from bars `<= i - 1`; tighten-only; skips levels already crossed past bar `i`'s open (SELL adds
+  the previous bar's spread).
+- **Setup-invalidation close** (`invalidation_r`): closes at bar `i`'s open (`CloseReason.ENGINE`) when
+  closed bar `i - 1` finishes adversely beyond `invalidation_r × initial_stop_distance`.
+- **Walk-forward comparison (`evaluate_exit_policies`):** compares each candidate against `BASELINE_EXIT`
+  using anchored `walk_forward` (`research/walkforward.py`) and marks a policy `validated` only when
+  `n >= min_train_signals`, `mean > baseline_mean`, `mean > 0`, and `positive_fold_share >= 0.5`.
+
 ## 4. Trial ledger — `research/ledger.py`
 
 Append-only JSON lines under `<repo>/data/research/ledger.jsonl` (research artefact, not engine state; it is
