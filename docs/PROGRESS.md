@@ -4,24 +4,25 @@ Updated by the coding agent at the end of every task.
 
 ## Current position
 
-- Phase: **Phase 12 (`12.1`–`12.6`) + Phase 13 core (`13.1`–`13.7`) + ADR 0002 CODE COMPLETE** (stacked PRs
-  `#26`–`#39`; Phase 11 Part A/C merged in PRs `#24`/`#25`). The DEMO diagnosis (2026-10-16,
+- Phase: **Phase 12 (`12.1`–`12.6`) + Phase 13 (`13.1`–`13.7` + `13.8 SHADOW_FREEFORM`) + ADR 0002 CODE COMPLETE** (stacked PRs
+  `#26`–`#39` + `SHADOW_FREEFORM`; Phase 11 Part A/C merged in PRs `#24`/`#25`). The DEMO diagnosis (2026-10-16,
   `scripts/diagnose.py`): the engine traded twice; since ~14 Oct every LLM call failed with HTTP 402 (DeepSeek
   balance), the shadow committee's critic timed out on 91% of calls, and the analyst's rejected setups averaged
   −0.25R (`failure_test_2b` loses on all three symbols).
 - Part C (pooled momentum, 11.11–11.15) code complete (merged in PR #25). Operator: re-export the universe with
   swap (`export_history.py --from 2025-07-05 --merge --server-offset-hours 3 --symbols ...`), then
   `research.py momentum --family tsmom_daily` / `intraday_momentum`.
-- Next: operator actions outside this VM — merge stacked PRs `#26`–`#39`, run Windows MT5 long + multi-symbol
-  + swap export (`11.1`/`11.11`, `--server-offset-hours 3`), top up DeepSeek credits & tune critic timeouts,
-  run `research.py basket --strategy X` / `momentum`, and optionally add `13.8` stateful strategy templates or
-  `analyst_v3.j2` shadow experiment once real-data runs exist.
+- Next: operator actions outside this VM — merge stacked PRs `#26`–`#39` + `SHADOW_FREEFORM`, run Windows MT5
+  long + multi-symbol + swap export (`11.1`/`11.11`, `--server-offset-hours 3`), top up DeepSeek credits & tune
+  critic timeouts, optionally enable `strategy.freeform_shadow_enabled: true` in DEMO/SIM to harvest
+  `SHADOW_FREEFORM` clusters, and run `research.py basket --strategy X` / `momentum`.
 - Rollout level: L0 (SIM). `python -m aifund.engine` runs on MT5 (DEMO/LIVE) or SIM; under **ADR 0002**,
   E1/E2/G-LLM remain enabled on `LIVE` by default with lightened thresholds (`demo_orders_without_evidence`
   waives DEMO; opt-in `engine.bypass_evidence_gates: true` waives any mode with re-auth + CRITICAL boot alert).
-- Tests: backend 1,738 passing + 2 skipped (each new Phase 12/13 module verified individually at **100%**
-  branch coverage; full 1,681+2 suite verified in `12.1`; CI runs full sharded suite + coverage gate);
-  frontend 22 Vitest + 10 Playwright (last recorded; untouched in Phases 12–13).
+- Tests: backend 1,749 passing + 2 skipped (182 targeted tests incl. `test_freeform_shadow.py`,
+  `test_freeform.py`, `test_schema.py`, `test_api.py`, `test_restore_drill.py` verified; `freeform.py` &
+  `prompting.py` at 100% branch coverage; CI runs full sharded suite + coverage gate); frontend 22 Vitest +
+  10 Playwright (last recorded; untouched in Phases 12–13).
 - History: 15-month export (2025-07-05 → 2026-09-28) for XAUUSD, NAS100.r, BTCUSD (EURUSD files remain but
   the symbol was dropped from the config on 2026-09-28). M1 is capped at 99,999 bars per symbol by the
   terminal's max-bars setting (~70 days) → R.8 (kept for now, operator decision). D1 has 317–447 bars, so D1-context snapshots start only
@@ -161,6 +162,7 @@ Updated by the coding agent at the end of every task.
 | 2026-12-25 | 13.5 Risk parity + Bayesian allocator | Pure `risk/allocator.py` (`AllocatorConfig`, `AllocationResult`, `risk_parity_weights`, `bayesian_regime_tilts`, `allocate_risk_factors`): inverse-vol × correlation-shrinkage weights (`sum <= 1.0`, `ROUND_DOWN`), strong-prior Bayesian regime tilts bounded in `[min_factor, max_factor]`, composed with `engine/decay.py` health and `market/market_state.py` crisis heat scale | Pure module; never upsizes above configured risk caps | `13.6` Macro / Event Risk Officer |
 | 2026-12-25 | 13.6 Macro / Event Risk Officer | Added `agents/macro_officer.py` (`sanitize_untrusted_text`, strict non-directional `MacroRiskDirective`, `MacroRiskOfficer`): strips control chars and redacts prompt-injection phrases; `extra="forbid"` bans trade directions; `risk_scale` bounded in `[0, 1]`; fails closed to `0.5x` on provider/JSON/schema errors | Standalone agent (calendar/headline ingestion wired when news feed enabled) | `13.7` Autonomous Ops Co-Pilot |
 | 2026-12-25 | 13.7 Autonomous Ops Co-Pilot | Added read-only `engine/copilot.py` (`OpsTelemetry`, `DailyBriefing`, `redact_secrets`, `build_daily_briefing`, `answer_ops_question`): secret-redacted Markdown daily briefings and deterministic topic-routed Q&A across crisis brake (`13.4`), decay/hibernation (`12.6`), incubation/E2 (`13.3`), LLM spend, and ADR 0002 bypass state | Zero execution/broker imports; ready for Dashboard/Telegram delivery | Operator exports (`11.1`/`11.11`), DeepSeek credits, optional `13.8` |
+| 2026-12-25 | 13.8 `SHADOW_FREEFORM` open-ended explorer | Added `VirtualArm.SHADOW_FREEFORM` + Alembic migration `20261225_a4c7e9b2d1f6_freeform_shadow_arm.py`, immutable `analyst_open_v1.j2` (pinned in `released.json`), `full_feature_table` (v1–v4 features, keeping `feature_table` untouched for v1/v2), `Analyst._judge` `require_setup=False` bypass of candidate-matching gate, `StrategyConfig.freeform_shadow_enabled` / `freeform_prompt_version`, engine/pipeline/replay wiring running across both candidate and `NO_SETUP` bars in shadow only, `VirtualTradeRepository.freeform_outcomes`, and `research/freeform.py` cluster distillation helper | Shadow-only (never places orders, even if `analyst_orders`/`bypass_evidence_gates` are true); `analyst_open_v1.j2` added to `test_api.py` | Operator enables `freeform_shadow_enabled: true` in DEMO/SIM after topping up DeepSeek credits; feed `cluster_notes()` to `researcher_v3.j2` |
 
 ## Decisions log
 

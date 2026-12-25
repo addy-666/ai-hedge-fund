@@ -92,6 +92,10 @@ class StrategyConfig(_Strict):
     # (SHADOW_CHALLENGER virtual trades; Analytics compares them). Never orders: to trade with it, make it
     # analyst_prompt_version, which needs its own G-LLM sign-off. Idle while the analyst is off.
     challenger_prompt_version: int | None = Field(default=None, ge=1)
+    # roadmap 13.8: open-ended exploratory analyst (analyst_open_v<n>.j2, require_setup=False) in
+    # SHADOW_FREEFORM only across both candidate and NO_SETUP bars. Never sends orders.
+    freeform_shadow_enabled: bool = False
+    freeform_prompt_version: int = Field(default=1, ge=1)
 
     @model_validator(mode="after")
     def _orders_need_the_analyst(self) -> StrategyConfig:

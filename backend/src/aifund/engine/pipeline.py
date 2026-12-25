@@ -145,6 +145,7 @@ class DecisionRecord:
     shadows: list[dict[str, Any]] = field(default_factory=list)  # G-LLM shadow plans (docs/09 §7)
     committee: dict[str, Any] | None = None  # the committee's deliberation in shadow (roadmap 8.4)
     challenger: dict[str, Any] | None = None  # the challenger prompt's decision in shadow (roadmap 10.4)
+    freeform: dict[str, Any] | None = None  # open-ended shadow explorer (roadmap 13.8)
     decision_id: str = field(default_factory=new_id)
 
 
@@ -204,12 +205,15 @@ class DecisionPipeline:
         committee: Committee | None = None,
         calibration: CalibrationCache | None = None,
         challenger: Analyst | None = None,
+        freeform: Analyst | None = None,
     ) -> None:
         if cfg.committee.mode == "shadow" and committee is None:
             raise ValueError("committee.mode shadow needs the committee (specialists and critic: an LLM)")
         wants_challenger = cfg.strategy.challenger_prompt_version is not None and cfg.strategy.analyst_enabled
         if wants_challenger and analyst is not None and challenger is None:
             raise ValueError("strategy.challenger_prompt_version needs the challenger analyst (an LLM)")
+        if cfg.strategy.freeform_shadow_enabled and freeform is None:
+            raise ValueError("strategy.freeform_shadow_enabled needs the freeform analyst (an LLM)")
         if cfg.strategy.analyst_enabled and analyst is None and not cfg.strategy.baseline_enabled:
             raise ValueError(
                 "strategy.analyst_enabled needs an Analyst (an LLM); or enable the baseline instead"
@@ -249,6 +253,8 @@ class DecisionPipeline:
         # own (the analyst's calibration was fitted on another prompt), so its source has no model: identity
         self._challenger = challenger if self._analyst is not None else None
         self._challenger_pm = PortfolioManager(calibrator=self._calibration.calibrator("challenger"))
+        self._freeform = freeform if cfg.strategy.freeform_shadow_enabled else None
+        self._freeform_pm = PortfolioManager(calibrator=self._calibration.calibrator("freeform"))
         self._rulebook = rulebook or RulebookCache(
             factory, clock, max_total_penalty=cfg.learning.max_total_penalty
         )
@@ -456,6 +462,17 @@ class DecisionPipeline:
             log.warning("challenger.failed", decision_id=inp.decision_id, error=error)
             return None
 
+    async def _explore_freeform(self, inp: AnalystInput) -> AnalystResult | None:
+        """Open-ended shadow analyst (roadmap 13.8): a failure is logged, never touches the decision."""
+        if self._freeform is None:
+            return None
+        try:
+            return await self._freeform.analyse(inp)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            log.warning("freeform.failed", decision_id=inp.decision_id, error=error)
+            return None
+
     def _stop_atr(self, snapshot: FeatureSnapshot, roles: TfRoles) -> Decimal | None:
         """ATR on the configured stops timeframe, as the Risk Manager receives it."""
         stops_tf = roles.trigger if self._cfg.risk.stops.atr_tf == "trigger" else roles.setup
@@ -573,7 +590,7 @@ class DecisionPipeline:
         for detector in self._detectors(sym_cfg, roles):
             candidates += detector.detect(snapshot)
         record.setups = [c.model_dump(mode="json") for c in candidates]
-        if not candidates:
+        if not candidates and (self._freeform is None or not isinstance(atr, float)):
             self._end(record, DecisionOutcome.NO_SETUP, None, "")
         if not isinstance(atr, float):
             self._end(record, DecisionOutcome.ERROR, ReasonCode.INSUFFICIENT_BARS, "no trigger ATR")
@@ -593,24 +610,35 @@ class DecisionPipeline:
             return RuleContext(sym_cfg.canonical, direction, setup_tag, roles.trigger.value, features)
 
         threshold = self._cfg.risk.confidence_threshold
-        raw_baseline, baseline_proposal = self._baseline(record.decision_id, event.symbol, candidates)
-        baseline_rules = rules.evaluate(
-            rule_context(raw_baseline.direction, raw_baseline.setup_tag, BASELINE_CONFIDENCE)
+
+        def record_freeform(free_res: AnalystResult | None) -> None:
+            if free_res is None:
+                return
+            record.freeform = {
+                "prompt_version": free_res.prompt_version, "verdict": free_res.verdict.value,
+                "model": free_res.model, "cost_usd": str(free_res.cost_usd), "proposal": free_res.raw,
+                "tradable": False,
+            }  # fmt: skip
+            if free_res.verdict is Verdict.PROPOSAL and free_res.proposal is not None:
+                fp = free_res.proposal
+                free_rules = rules.evaluate(rule_context(fp.direction, fp.setup_tag, fp.confidence))
+                chosen_f = self._freeform_pm.decide(
+                    decision_id=record.decision_id, symbol=event.symbol, proposal=fp, rules=free_rules
+                )
+                record.freeform["final_confidence"] = chosen_f.decision.final_confidence
+                if _tradable(free_rules, chosen_f.decision, threshold):
+                    record.freeform["tradable"] = True
+                    arm = _Blocked(event, sym_cfg, roles, spec, tick, snapshot, chosen_f.decision)
+                    self._shadow(record, VirtualArm.SHADOW_FREEFORM, arm)
+
+        position = next((p for p in own if p.symbol == event.symbol), None)
+        portfolio = (
+            f"{len(own)} open positions, equity {account.equity}, "
+            f"drawdown {drawdown_pct(equity_state):.2f}%, "
+            f"today {account.equity - equity_state.day_start_equity:+.2f}"
         )
-        baseline = with_rules(raw_baseline, baseline_rules)
-        verdict = None
-        taken: RuleVerdict = baseline_rules
-        if self._analyst is None:
-            record.confidence, record.prompt_version = BASELINE_CONFIDENCE, self._version
-            record.proposal, decision = baseline_proposal, baseline
-        else:
-            position = next((p for p in own if p.symbol == event.symbol), None)
-            portfolio = (
-                f"{len(own)} open positions, equity {account.equity}, "
-                f"drawdown {drawdown_pct(equity_state):.2f}%, "
-                f"today {account.equity - equity_state.day_start_equity:+.2f}"
-            )
-            lessons = rules.lessons(
+        lessons = (
+            rules.lessons(
                 [
                     rule_context(direction, c.setup_tag, None)
                     for c in candidates
@@ -619,23 +647,52 @@ class DecisionPipeline:
                         else [Direction.LONG, Direction.SHORT]
                     )
                 ]
-            )  # fmt: skip
-            record.lessons_shown = [br.rule.rule_id for br in lessons]
-            bar_input = AnalystInput(
+            )
+            if self._analyst is not None or self._freeform is not None
+            else []
+        )  # fmt: skip
+        bar_input = (
+            AnalystInput(
                 decision_id=record.decision_id, symbol=event.symbol, snapshot=snapshot, roles=roles,
                 candidates=candidates, trigger_bars=bars[roles.trigger], trigger_atr=to_decimal(atr),
                 tick=tick, spread_points=spread_points, position=position, portfolio=portfolio,
                 lessons=[lesson(br) for br in lessons],
-            )  # fmt: skip
+            )
+            if self._analyst is not None or self._freeform is not None
+            else None
+        )  # fmt: skip
+
+        if not candidates:  # only reachable when self._freeform is active
+            assert bar_input is not None
+            record.stage = "SETUP"
+            record_freeform(await self._explore_freeform(bar_input))
+            self._end(record, DecisionOutcome.NO_SETUP, None, "")
+
+        raw_baseline, baseline_proposal = self._baseline(record.decision_id, event.symbol, candidates)
+        baseline_rules = rules.evaluate(
+            rule_context(raw_baseline.direction, raw_baseline.setup_tag, BASELINE_CONFIDENCE)
+        )
+        baseline = with_rules(raw_baseline, baseline_rules)
+        verdict = None
+        taken: RuleVerdict = baseline_rules
+        if self._analyst is None:
+            if bar_input is not None and self._freeform is not None:
+                record_freeform(await self._explore_freeform(bar_input))
+            record.confidence, record.prompt_version = BASELINE_CONFIDENCE, self._version
+            record.proposal, decision = baseline_proposal, baseline
+        else:
+            assert bar_input is not None
+            record.lessons_shown = [br.rule.rule_id for br in lessons]
 
             def committee_rules(direction: Direction, setup_tag: str, confidence: int) -> RuleVerdict:
                 return rules.evaluate(rule_context(direction, setup_tag, confidence))
 
-            # the committee and the challenger (when configured) decide concurrently, in shadow
-            analysis, deliberation, challenge = await asyncio.gather(
+            # the committee, challenger, and freeform explorer (when configured) run concurrently in shadow
+            analysis, deliberation, challenge, free_res = await asyncio.gather(
                 self._analyst.analyse(bar_input),
                 self._deliberate(bar_input, committee_rules),
                 self._challenge(bar_input),
+                self._explore_freeform(bar_input),
             )
             record.model, record.cost_usd, record.prompt_version = (
                 analysis.model, analysis.cost_usd, analysis.prompt_version,
@@ -698,6 +755,7 @@ class DecisionPipeline:
                         record.challenger["tradable"] = True
                         arm = _Blocked(event, sym_cfg, roles, spec, tick, snapshot, chosen_c.decision)
                         self._shadow(record, VirtualArm.SHADOW_CHALLENGER, arm)
+            record_freeform(free_res)
 
             if self._cfg.strategy.analyst_orders:  # G-LLM signed off (or SIM): the analyst decides
                 record.proposal = analyst_proposal
@@ -943,7 +1001,12 @@ class DecisionPipeline:
 
 def _with_shadows(record: DecisionRecord) -> dict[str, Any] | None:
     """The proposal as stored: the analyst's (or the baseline's), with the shadow contenders' records."""
-    extra = {k: v for k, v in (("committee", record.committee), ("challenger", record.challenger)) if v}
+    pairs = (
+        ("committee", record.committee),
+        ("challenger", record.challenger),
+        ("freeform", record.freeform),
+    )
+    extra = {k: v for k, v in pairs if v}
     if not extra:
         return record.proposal
     return {**(record.proposal or {}), **extra}

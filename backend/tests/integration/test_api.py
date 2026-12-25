@@ -206,6 +206,7 @@ def test_read_contracts_on_a_seeded_database(
     )
     assert {h["component"] for h in system["heartbeats"]} == {"engine", "loop.decisions"}
     assert system["versions"]["prompts"] == [
+        "analyst_open_v1.j2",
         "analyst_v1.j2",
         "analyst_v2.j2",
         "auditor_v1.j2",
