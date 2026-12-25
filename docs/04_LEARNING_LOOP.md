@@ -316,3 +316,23 @@ This answers the question "does the LLM's 80 actually mean anything?" with data.
 | LLM inventing patterns | Candidates must cite miner clusters; validator is the only gate |
 | Auto-escalating risk | No boost rules; risk_scale ≤ 1; blocks need approval |
 | Silent drift in behaviour | Rulebook version on every decision; dashboard diff between versions |
+
+---
+
+## 12. Strategy decay monitor & hibernation ladder (roadmap 12.6)
+
+Pure module `engine/decay.py` monitors live performance per strategy against its E1/E2 baseline using three
+deterministic checks:
+
+- **Lower CUSUM** (`cusum_downward`): accumulates shortfall below `baseline_mean_r - cusum_allowance`.
+- **Downward Page-Hinkley** (`page_hinkley_downward`): detects negative shifts vs. the running mean.
+- **Slippage drift** (`slippage_drift_check`): flags when mean live slippage exceeds simulated slippage by
+  `>= max_slippage_drift_r`.
+
+Reversible lifecycle ladder:
+
+`ACTIVE (1.0x)` → `THROTTLED (0.5x)` → `SHADOW_HIBERNATION (0.0x, virtual trades continue)` → `RETIRED (terminal)`
+
+Hibernated strategies keep scoring signals through the virtual trade tracker (`allows_virtual_trades` is
+`True`) and re-enter `THROTTLED` once `min_shadow_recovery_trades` recover (`mean >= recovery_mean_r` with
+CUSUM clear). After `max_hibernate_cycles` with negative shadow expectancy, the strategy retires.
