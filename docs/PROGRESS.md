@@ -4,26 +4,25 @@ Updated by the coding agent at the end of every task.
 
 ## Current position
 
-- Phase: 12 — adaptive upgrades (`12.1` in PR #26; `12.2` in PR #27; `12.3` + Phase 13 roadmap in PR #28;
-  `12.4` in PR #29; `12.5` code complete on branch `phase-12.5-exit-upgrades`, stacked on
-  `phase-12.4-meta-labeling-ranker`; Phase 11 Part A/C merged in PRs #24/#25). The DEMO diagnosis
-  (2026-10-16, `scripts/diagnose.py`): the engine traded twice; since ~14 Oct every LLM call failed with HTTP
-  402 (DeepSeek balance), the shadow committee's critic timed out on 91% of calls, and the analyst's rejected
-  setups averaged −0.25R (`failure_test_2b` loses on all three symbols).
+- Phase: 12 — adaptive upgrades **CODE COMPLETE** (`12.1` PR #26, `12.2` PR #27, `12.3` PR #28, `12.4` PR #29,
+  `12.5` PR #30, `12.6` on `phase-12.6-decay-hibernation` stacked on `phase-12.5-exit-upgrades`; Phase 11 Part
+  A/C merged in PRs #24/#25). The DEMO diagnosis (2026-10-16, `scripts/diagnose.py`): the engine traded twice;
+  since ~14 Oct every LLM call failed with HTTP 402 (DeepSeek balance), the shadow committee's critic timed out
+  on 91% of calls, and the analyst's rejected setups averaged −0.25R (`failure_test_2b` loses on all three
+  symbols).
 - Part C (pooled momentum, 11.11–11.15) code complete (merged in PR #25). Operator: re-export the universe with
   swap (`export_history.py --from 2025-07-05 --merge --server-offset-hours 3 --symbols ...`), then
   `research.py momentum --family tsmom_daily` / `intraday_momentum`.
-- Next: `12.6` Per-strategy decay monitor + reversible hibernation ladder (CUSUM / Page-Hinkley + live-vs-sim
-  slippage drift, `ACTIVE → THROTTLED → SHADOW_HIBERNATION → RETIRED`), then **Phase 13** (Trading Jarvis &
-  Autonomous Edge Factory: `13.1`–`13.8`, recorded in `docs/07_ROADMAP.md`); operator — 11.1/11.11 long +
-  swap export (`--server-offset-hours 3`, see the roadmap), DeepSeek billing/timeout tuning, then
-  `research.py basket --strategy X` and `momentum`.
+- Next: **Phase 13** (Trading Jarvis & Autonomous Edge Factory: `13.1`–`13.8`, recorded in
+  `docs/07_ROADMAP.md`), starting with `13.1` (export DST fix `11.10`, venue cost-model comparison, unified
+  live runner `11.6`–`11.7`); operator — 11.1/11.11 long + swap export (`--server-offset-hours 3`), DeepSeek
+  billing/timeout tuning, then `research.py basket --strategy X` and `momentum`.
 - Rollout level: L0 (SIM). `python -m aifund.engine` now runs the whole engine on MT5 (DEMO/LIVE) or in SIM;
   outside SIM it refuses to start without E1 evidence for its detectors (none has any yet: run DEMO with
   `strategy.dry_run: true` or the analyst in shadow).
-- Tests: backend 1,705 passing + 2 skipped (36 basket exit/harness tests incl. 7 new `12.5` tests at 100%
-  branch coverage; full 1,681+2 suite verified in `12.1`; Windows-only MQL5 constant cross-check; vault
-  integration when vault is absent); frontend 22 Vitest + 10 Playwright (last recorded; untouched in Phase 12).
+- Tests: backend 1,709 passing + 2 skipped (4 new decay tests at 100% branch coverage in `12.6`; full 1,681+2
+  suite verified in `12.1`; Windows-only MQL5 constant cross-check; vault integration when vault is absent);
+  frontend 22 Vitest + 10 Playwright (last recorded; untouched in Phase 12).
 - History: 15-month export (2025-07-05 → 2026-09-28) for XAUUSD, NAS100.r, BTCUSD (EURUSD files remain but
   the symbol was dropped from the config on 2026-09-28). M1 is capped at 99,999 bars per symbol by the
   terminal's max-bars setting (~70 days) → R.8 (kept for now, operator decision). D1 has 317–447 bars, so D1-context snapshots start only
@@ -154,6 +153,7 @@ Updated by the coding agent at the end of every task.
 | 2026-12-24 | 12.3 FEATURE_SET_VERSION = 4 | Bumped `FEATURE_SET_VERSION = 4` in `market/feature_registry.py` with 8 TF features (`dist_ema100_atr`, `candle_streak`, `momentum_accel_atr`, `sweep_high`, `sweep_low`, `bos_dir`, `fvg_bull_atr`, `fvg_bear_atr`) + 6 context features (`ctx.hour_utc`, `ctx.minutes_since_session_open`, `ctx.dist_session_vwap_atr`, `ctx.dist_prev_session_high_atr`, `ctx.dist_prev_session_low_atr`, `ctx.est_cost_in_r`), exact mirror rules, `feature_version()` lookup, and `build_snapshot` helpers in `market/features.py`; updated `agents/prompting.feature_table` to omit v4+ features so released v1/v2 prompts keep their exact inputs; documented in `docs/02_DATA_MODEL.md` §3 | `ctx.hour_utc` uses trigger-bar close hour in UTC; `ctx.dist_session_vwap_atr` uses UTC-day tick-volume typical price; `ctx.est_cost_in_r` assumes `1.5 × trigger ATR14` stop distance; v1/v2 golden files untouched | `12.4` Meta-labeling (Model B) + expected-net-R ranker |
 | 2026-12-24 | 12.4 Meta-labeling (Model B) + ranker | Pure-NumPy `research/meta_label.py` (`MetaConfig`, `MetaModel`, `MetaPrediction`, `MetaGate`, `MetaFold`, `MetaWalkForwardResult`, `RankedCandidate`): safe entry-time numeric feature selection (reuses `entry_feature`), training-fold median imputation & standardization, unpenalized-intercept L2 Logistic Regression (IRLS/Newton-Raphson) for `P(net R > 0)` (exact constant handling on single-class folds), closed-form Ridge heads for `E[net R]`, `E[MAE]`, `E[MFE]`, `E[hold minutes]`, purged & embargoed anchored walk-forward (`purged_meta_walk_forward`), Brier vs. base-rate score, `rank_candidates` (threshold + symbol dedupe + `max_picks`), and promotion gate comparing filtered OOS vs. baseline; documented in `docs/09_RESEARCH.md` §3.2 | Zero new deps (ADR required before sklearn/XGBoost); standalone research module (CLI wiring deferred until long export yields enough signals) | `12.5` Deterministic exit upgrades (`research/basket/` first) |
 | 2026-12-25 | 12.5 Deterministic exit upgrades | Pure research `research/basket/exits.py` (`ExitPolicy`, `BASELINE_EXIT`, `ExitTrade`, `ExitPolicyEvaluation`, `ExitComparison`, `simulate_with_exit`, `run_exit_policy`, `evaluate_exit_policies`): partial TP (SL-first tie rule, next-bar BE tightening), causal swing-structure trail (reuses `market/indicators.confirmed_swings` from bars `<= i - 1`, tighten-only, wrong-side levels skipped, SELL adds previous spread), closed-bar setup-invalidation close (`CloseReason.ENGINE` at next open), and anchored walk-forward comparison vs. `baseline`; documented in `docs/09_RESEARCH.md` §3.3 | `risk/position_manager.py` intentionally unchanged: no real-data E1/walk-forward winner yet, so nothing unvalidated is promoted into money-path code | `12.6` Per-strategy decay monitor + reversible hibernation ladder |
+| 2026-12-25 | 12.6 Decay monitor + hibernation ladder | Pure `engine/decay.py` (`StrategyHealth`, `HEALTH_RISK_FACTOR`, `DecayConfig`, `StrategyDecayState`, `cusum_downward`, `page_hinkley_downward`, `slippage_drift_check`, `evaluate_strategy_health`, `allows_virtual_trades`, `risk_factor_of`): reversible lifecycle `ACTIVE (1.0x) → THROTTLED (0.5x) → SHADOW_HIBERNATION (0.0x, virtual trades continue) → RETIRED`; documented in `docs/04_LEARNING_LOOP.md` §12 | Pure state machine (engine loop wiring deferred until Phase 13 live basket/E2 pool lands) | **Phase 13** (`13.1`–`13.8`) |
 
 ## Decisions log
 
