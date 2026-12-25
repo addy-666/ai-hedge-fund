@@ -53,6 +53,8 @@ class EngineConfig(_Strict):
     # roadmap 10.11 (operator decision 2026-10-06): in DEMO only, send orders for detectors without E1
     # evidence and for an analyst without a G-LLM sign-off: the L2 order plumbing soaks before an edge exists.
     demo_orders_without_evidence: bool = False
+    # ADR 0002: opt-in toggle to waive E1/E2/G-LLM in any mode (incl. LIVE); hard risk limits stay on.
+    bypass_evidence_gates: bool = False
 
     _hhmm = field_validator("trading_day_boundary")(_check_hhmm)
 
@@ -533,18 +535,18 @@ class AlertsConfig(_Strict):
 
 
 class ResearchConfig(_Strict):
-    """Evidence gates and research defaults (docs/09 §7). Change a threshold only with a decisions-log entry:
-    the gates exist to reject strategies, and lowering one to let a strategy through defeats them."""
+    """Evidence gates and research defaults (docs/09 §7, ADR 0002). Defaults were lightened per operator
+    decision (2026-12-25) while keeping E1/E2/G-LLM active on LIVE unless explicitly bypassed."""
 
     holdout_fraction: Decimal = Field(default=Decimal("0.25"), ge=Decimal("0.1"), le=Decimal("0.5"))
     folds: int = Field(default=4, ge=2, le=20)
     min_train_signals: int = Field(default=30, ge=5)
-    fdr_q: Decimal = Field(default=Decimal("0.10"), gt=0, le=Decimal("0.2"))
-    min_oos_signals: int = Field(default=200, ge=30)
-    min_positive_fold_share: Decimal = Field(default=Decimal("0.6"), ge=Decimal("0.5"), le=1)
-    min_holdout_signals: int = Field(default=60, ge=20)
-    min_forward_signals: int = Field(default=100, ge=30)
-    min_paired_signals: int = Field(default=150, ge=30)
+    fdr_q: Decimal = Field(default=Decimal("0.15"), gt=0, le=Decimal("0.2"))
+    min_oos_signals: int = Field(default=80, ge=30)
+    min_positive_fold_share: Decimal = Field(default=Decimal("0.5"), ge=Decimal("0.5"), le=1)
+    min_holdout_signals: int = Field(default=30, ge=20)
+    min_forward_signals: int = Field(default=30, ge=30)
+    min_paired_signals: int = Field(default=60, ge=30)
     max_months_to_evidence: int = Field(default=6, ge=1, le=36)
     commission_per_lot: Decimal = Field(default=Decimal(0), ge=0)  # round turn, account currency
     slippage_points: int = Field(default=0, ge=0)

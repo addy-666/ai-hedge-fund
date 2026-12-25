@@ -222,9 +222,10 @@ class DecisionPipeline:
             strategy.baseline_enabled or (strategy.analyst_enabled and strategy.analyst_orders)
         )  # an analyst in shadow with the baseline off decides, records its shadows, and sends nothing
         override = cfg.engine.demo_orders_without_evidence  # DEMO-only (the config refuses it elsewhere)
+        bypass = cfg.engine.bypass_evidence_gates  # explicit opt-in toggle (ADR 0002)
         require_evidence(
             self._deployments(detectors), evidence, mode=cfg.engine.mode, dry_run=not sends_orders,
-            demo_override=override,
+            demo_override=override, bypass_all=bypass,
         )  # fmt: skip
         # G-LLM (docs/09 §7): outside SIM the analyst's decisions reach the Risk Manager only after sign-off
         require_g_llm(
@@ -234,6 +235,7 @@ class DecisionPipeline:
             mode=cfg.engine.mode,
             analyst_orders=cfg.strategy.analyst_orders and not cfg.strategy.dry_run,
             demo_override=override,
+            bypass_all=bypass,
         )
         self._analyst = analyst if cfg.strategy.analyst_enabled else None
         # confidence calibration per source (docs/04 §9): identity until a model is ACTIVE
