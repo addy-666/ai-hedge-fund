@@ -30,7 +30,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 @dataclass(frozen=True)
 class Candles:
-    """One symbol and timeframe: open times (server minutes), bid OHLC and the spread in price units."""
+    """One symbol and timeframe: open times (server minutes), bid OHLC, spread in price units, and optional
+    tick volume."""
 
     tf: Timeframe
     t: Ints
@@ -39,6 +40,7 @@ class Candles:
     low: Floats
     c: Floats
     spread: Floats
+    volume: Floats | None = None
 
     def __len__(self) -> int:
         return len(self.t)
@@ -72,25 +74,29 @@ class Candles:
         low: list[float] | Floats,
         c: list[float] | Floats,
         spread: list[float] | Floats | None = None,
+        volume: list[float] | Floats | None = None,
     ) -> Candles:
         times = np.asarray(t, dtype=np.int64)
         if len(times) > 1 and bool(np.any(np.diff(times) <= 0)):
             raise ValueError("candle times must be strictly increasing")
         arr = [np.asarray(x, dtype=np.float64) for x in (o, h, low, c)]
         sp = np.zeros(len(times)) if spread is None else np.asarray(spread, dtype=np.float64)
-        if any(len(x) != len(times) for x in (*arr, sp)):
+        vol = None if volume is None else np.asarray(volume, dtype=np.float64)
+        checks = (*arr, sp) if vol is None else (*arr, sp, vol)
+        if any(len(x) != len(times) for x in checks):
             raise ValueError("candle columns differ in length")
-        return cls(tf, times, arr[0], arr[1], arr[2], arr[3], sp)
+        return cls(tf, times, arr[0], arr[1], arr[2], arr[3], sp, vol)
 
     def resample(self, tf: Timeframe) -> Candles:
         """Coarser bars anchored at server midnight (how MT5 builds them on the server clock)."""
         if tf.minutes % self.span or tf.minutes < self.span:
             raise ValueError(f"cannot build {tf} from {self.tf}")
         if len(self) == 0:
-            return Candles.of(tf, [], [], [], [], [])
+            return Candles.of(tf, [], [], [], [], [], volume=[] if self.volume is not None else None)
         keys = self.t - self.t % tf.minutes
         starts = np.flatnonzero(np.r_[True, keys[1:] != keys[:-1]])
         ends = np.r_[starts[1:], len(self.t)]
+        vol = None if self.volume is None else np.add.reduceat(self.volume, starts)
         return Candles.of(
             tf,
             keys[starts],
@@ -99,6 +105,7 @@ class Candles:
             np.minimum.reduceat(self.low, starts),
             self.c[ends - 1],
             self.spread[starts],
+            vol,
         )
 
 
@@ -130,7 +137,8 @@ def load(root: Path, symbol: str, tf: Timeframe, point: float, offset_minutes: i
     cols = hs.read_columns(root, symbol, tf)
     t = [server_minute(x, offset_minutes) for x in cols["time"]]
     spread = np.asarray(cols["spread"], dtype=np.float64) * point
-    return Candles.of(tf, t, cols["open"], cols["high"], cols["low"], cols["close"], spread)
+    volume = np.asarray(cols["tick_volume"], dtype=np.float64)
+    return Candles.of(tf, t, cols["open"], cols["high"], cols["low"], cols["close"], spread, volume)
 
 
 # ---------------------------------------------------------------- indicators (causal)
@@ -191,3 +199,8 @@ def _recursive(x: Floats, alpha: float) -> Floats:
 def last_closed_index(c: Candles, minute: int) -> int:
     """Index of the last bar closed at ``minute`` (-1 when none)."""
     return c.closed_count(minute) - 1
+
+
+def scale_spread(c: Candles, factor: float) -> Candles:
+    """Copy of ``c`` with every bar's spread multiplied by ``factor`` (cost-stress checks)."""
+    return Candles(c.tf, c.t, c.o, c.h, c.low, c.c, c.spread * factor, c.volume)

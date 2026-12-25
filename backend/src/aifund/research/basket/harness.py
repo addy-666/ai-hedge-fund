@@ -89,6 +89,7 @@ class Signal:
     max_hold: int | None = None  # minutes after the fill
     flats: tuple[FlatRule, ...] = ()
     max_entry_delay: int = 15
+    trail_distance: float | None = None  # tighten-only trail updated after each bar close (causal)
 
     @property
     def sign(self) -> int:
@@ -261,6 +262,12 @@ def simulate(sig: Signal, path: Candles, *, until: int | None = None) -> Trade |
         if hit is not None:
             reason, price = hit
             return _trade(sig, t0, entry, dist, int(path.t[i]), price, reason, max(worst, -1.0), best)
+        if sig.trail_distance is not None:
+            c = float(path.c[i])
+            if sig.side is Side.BUY:
+                sl = max(sl, c - sig.trail_distance)
+            else:
+                sl = min(sl, c + sp + sig.trail_distance)
     return Skip.OPEN_AT_END
 
 

@@ -63,6 +63,7 @@ def stitch(series: Sequence[Candles]) -> Candles | None:
             out = s
             continue
         cut = out.first_open_at_or_after(int(s.t[0]))
+        vol = _cat(out.volume[:cut], s.volume) if out.volume is not None and s.volume is not None else None
         out = Candles(
             out.tf,
             _cat(out.t[:cut], s.t),
@@ -71,6 +72,7 @@ def stitch(series: Sequence[Candles]) -> Candles | None:
             _cat(out.low[:cut], s.low),
             _cat(out.c[:cut], s.c),
             _cat(out.spread[:cut], s.spread),
+            vol,
         )
     return out
 

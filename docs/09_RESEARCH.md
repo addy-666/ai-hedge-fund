@@ -408,3 +408,31 @@ Note on `XAUUSD_MonthEdge`: **deferred** until Roadmap 11.1 exports multi-year M
   equal time segments positive, BH-FDR `q = 0.10` over the whole ledger). Passing still does **not** permit
   live orders until E2 forward confirmation on live data and a Part B engine detector port.
 
+### 10.3 Results (run 2026-12-25 via `scripts/study_fast_candidates.py`)
+
+Walk-forward window `2025-07-05 → 2026-06-08`; locked holdout `2026-06-08 → 2026-09-28` **NOT spent**
+(all 3 hypotheses failed E1 walk-forward; BH-FDR survivors across the ledger: none).
+
+| Hypothesis | Trades | Mean R (net) | 90% CI | p | Win / PF / MaxDD | Segs + | 0× / 2× / 3× spread | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| `aftershock_reload_h1` (`XAUUSD` + `BTCUSD`) | 166 | +0.186R | [−0.173, +0.609] | 0.220 | 32% / 1.31 / 25.96R | 40% | +0.214 / +0.160 / +0.135 | **FAIL** (n, CI, folds, FDR) |
+| `aftershock_reload_h4` (`XAUUSD` + `BTCUSD`) | 45 | +0.261R | [−0.095, +0.647] | 0.145 | 44% / 1.54 / 5.35R | 80% | +0.269 / +0.252 / +0.244 | **FAIL** (n, CI, FDR) |
+| `btc_overnight_seasonality` (`22:00–00:00 UTC`) | 308 | −0.009R (−4.11 bps) | [−0.027, +0.008] | 0.814 | 45% / 0.86 / 5.36R | 40% | −0.003 / −0.015 / −0.021 | **FAIL** (mean, CI, folds, FDR) |
+
+Key diagnostic findings:
+
+- **`aftershock_reload` right-skew warning:** On seed 42, the random-entry placebo hit `+0.632R` (H1) and
+  `+0.996R` (H4) from single fat-tail outliers (`+34.75R` BTC crash, `+10.31R` XAU rally). A 50-seed placebo
+  check on H1 confirmed **no harness bug** — mean `+0.065R`, std `0.208R`, p10 `−0.129R`, p50 `+0.020R`, p90
+  `+0.361R`, average median `−0.983R` — placing real H1 (`+0.186R`) at only the **74th percentile** of random
+  coin-flip entries sharing the same `3.5 × ATR` trail. Long/short also flip sign between H1 (long −0.061R,
+  short +0.415R) and H4 (long +0.476R, short +0.072R), and H1 `seg 4` alone produced `+1.063R` while
+  `seg 0..3` averaged negative. Reversed-side placebo: −0.163R (H1), −0.107R (H4). Throughput is too slow to
+  validate on two symbols (15.0/mo H1, 4.1/mo H4).
+- **`btc_overnight_seasonality` is dead even gross of spread:** 0× spread averaged `−0.003R` (`−2.15 bps`,
+  `−\$12.89/BTC`); 1× real spread (`≈ \$16.94`) was `−4.11 bps` (`−\$29.98/BTC`). Weekday `−5.78 bps` vs
+  weekend `−0.18 bps`; summer EDT `−4.03 bps` vs winter EST `−4.24 bps` (DST mapping exact). Across all 12
+  non-overlapping 2-hour UTC windows, 11 of 12 were negative net of spread; `20:00 UTC` was `+2.30 bps`
+  (`+0.005R`, CI90 `[−0.010, +0.020]`, p=0.263, noise — **not** chased).
+
+
