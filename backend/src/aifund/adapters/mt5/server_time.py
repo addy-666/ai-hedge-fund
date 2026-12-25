@@ -10,10 +10,13 @@ market the difference contains the tick's age and would be wrong.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 GRANULARITY = timedelta(minutes=15)
 MAX_TICK_AGE = timedelta(minutes=2)
 MAX_ABS_OFFSET = timedelta(hours=14)
+DEFAULT_ANCHOR_TZ = "America/New_York"
+DEFAULT_ANCHOR_SHIFT_HOURS = 7
 
 
 class OffsetUnavailable(Exception):
@@ -47,3 +50,32 @@ def utc_to_server_epoch(moment: datetime, offset: timedelta) -> int:
     if moment.tzinfo is None:
         raise ValueError("moment must be timezone-aware")
     return int((moment.astimezone(UTC) + offset).timestamp())
+
+
+def server_epoch_to_utc_dst(
+    server_epoch: float,
+    anchor_tz: str = DEFAULT_ANCHOR_TZ,
+    anchor_shift_hours: int = DEFAULT_ANCHOR_SHIFT_HOURS,
+    *,
+    fold: int = 0,
+) -> datetime:
+    """Convert a broker server-wall-clock epoch to UTC using the broker's DST rule (e.g. New York + 7 h).
+    ``fold`` disambiguates the repeated fall-back hour (0 = DST/EDT, 1 = standard/EST)."""
+    server_naive = datetime.fromtimestamp(server_epoch, UTC).replace(tzinfo=None)
+    anchor_local = (server_naive - timedelta(hours=anchor_shift_hours)).replace(
+        tzinfo=ZoneInfo(anchor_tz), fold=fold
+    )
+    return anchor_local.astimezone(UTC)
+
+
+def utc_to_server_epoch_dst(
+    moment: datetime,
+    anchor_tz: str = DEFAULT_ANCHOR_TZ,
+    anchor_shift_hours: int = DEFAULT_ANCHOR_SHIFT_HOURS,
+) -> int:
+    """Convert a timezone-aware UTC instant to broker server-wall-clock epoch using DST rules."""
+    if moment.tzinfo is None:
+        raise ValueError("moment must be timezone-aware")
+    anchor_naive = moment.astimezone(ZoneInfo(anchor_tz)).replace(tzinfo=None)
+    server_wall = (anchor_naive + timedelta(hours=anchor_shift_hours)).replace(tzinfo=UTC)
+    return int(server_wall.timestamp())
