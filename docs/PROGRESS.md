@@ -4,27 +4,26 @@ Updated by the coding agent at the end of every task.
 
 ## Current position
 
-- Phase: 12 — adaptive upgrades (`12.1` in PR #26; `12.2` in PR #27 stacked on
-  `phase-12.1-consecutive-loss-guard`; `12.3` code complete on branch `phase-12.3-feature-set-v4`,
-  stacked on `phase-12.2-research-diagnostics`; Phase 11 Part A/C merged in PRs #24/#25). The DEMO diagnosis
-  (2026-10-16, `scripts/diagnose.py`): the engine traded twice; since ~14 Oct every LLM call failed with HTTP
-  402 (DeepSeek balance), the shadow committee's critic timed out on 91% of calls, and the analyst's rejected
-  setups averaged −0.25R (`failure_test_2b` loses on all three symbols).
+- Phase: 12 — adaptive upgrades (`12.1` in PR #26; `12.2` in PR #27; `12.3` + Phase 13 roadmap in PR #28;
+  `12.4` code complete on branch `phase-12.4-meta-labeling-ranker`, stacked on `phase-12.3-feature-set-v4`;
+  Phase 11 Part A/C merged in PRs #24/#25). The DEMO diagnosis (2026-10-16, `scripts/diagnose.py`): the engine
+  traded twice; since ~14 Oct every LLM call failed with HTTP 402 (DeepSeek balance), the shadow committee's
+  critic timed out on 91% of calls, and the analyst's rejected setups averaged −0.25R (`failure_test_2b`
+  loses on all three symbols).
 - Part C (pooled momentum, 11.11–11.15) code complete (merged in PR #25). Operator: re-export the universe with
   swap (`export_history.py --from 2025-07-05 --merge --server-offset-hours 3 --symbols ...`), then
   `research.py momentum --family tsmom_daily` / `intraday_momentum`.
-- Next: `12.4` Meta-labeling (Model B) + expected-net-R candidate ranker (pure NumPy L2 Logistic Regression
-  inside purged chronological walk-forward), then `12.5`–`12.6`, then **Phase 13** (Trading Jarvis &
-  Autonomous Edge Factory: `13.1`–`13.8`, recorded in `docs/07_ROADMAP.md`); operator — 11.1/11.11 long +
+- Next: `12.5` Deterministic exit upgrades (partial TP, swing-structure trail, setup-invalidation close in
+  `research/basket/` first, then `risk/position_manager.py`), then `12.6`, then **Phase 13** (Trading Jarvis
+  & Autonomous Edge Factory: `13.1`–`13.8`, recorded in `docs/07_ROADMAP.md`); operator — 11.1/11.11 long +
   swap export (`--server-offset-hours 3`, see the roadmap), DeepSeek billing/timeout tuning, then
   `research.py basket --strategy X` and `momentum`.
 - Rollout level: L0 (SIM). `python -m aifund.engine` now runs the whole engine on MT5 (DEMO/LIVE) or in SIM;
   outside SIM it refuses to start without E1 evidence for its detectors (none has any yet: run DEMO with
   `strategy.dry_run: true` or the analyst in shadow).
-- Tests: backend 1,690 passing + 2 skipped (207 market/prompting + 64 research/API + 1 replay version check
-  re-run after final `12.3` edits; full 1,681+2 suite verified in `12.1`; Windows-only MQL5 constant
-  cross-check; vault integration when vault is absent); frontend 22 Vitest + 10 Playwright (last recorded;
-  untouched in Phase 12).
+- Tests: backend 1,698 passing + 2 skipped (8 new meta-label tests at 100% branch coverage in `12.4`; full
+  1,681+2 suite verified in `12.1`; Windows-only MQL5 constant cross-check; vault integration when vault is
+  absent); frontend 22 Vitest + 10 Playwright (last recorded; untouched in Phase 12).
 - History: 15-month export (2025-07-05 → 2026-09-28) for XAUUSD, NAS100.r, BTCUSD (EURUSD files remain but
   the symbol was dropped from the config on 2026-09-28). M1 is capped at 99,999 bars per symbol by the
   terminal's max-bars setting (~70 days) → R.8 (kept for now, operator decision). D1 has 317–447 bars, so D1-context snapshots start only
@@ -153,6 +152,7 @@ Updated by the coding agent at the end of every task.
 | 2026-12-23 | 12.1 Consecutive-loss cooldown + live streak | Added optional paired `guards.max_consecutive_losses` + `guards.cooldown_bars_after_loss_streak` (nullable, validated as pair), `GuardContext.consecutive_losses` (reuses `ReasonCode.COOLDOWN` so virtual trades continue; never shortens a stricter single-loss cooldown), API `riskier()` re-auth checks when turning off/loosening, `TradeRepository.recent_closed` (includes legacy `setup_tag=NULL` under family scoping, excludes `ORPHAN_CLOSED`), and `consecutive_losses_from_history` (overlays unreconciled closed positions from broker exit deals, aggregates partial exits, resets on breakeven `net >= 0`, ignores open positions). Replaced hardcoded `0` for `ctx.consecutive_losses_symbol` in `pipeline.py` | Reuses `ReasonCode.COOLDOWN` (detail names `loss streak (N)`); `ctx.consecutive_losses_symbol` reads reconciled `trades` symbol-wide without an extra broker RPC | `12.2` research robustness diagnostics (Sortino, recovery factor, Monte Carlo, parameter sensitivity) |
 | 2026-12-24 | 12.2 Research robustness diagnostics | Pure NumPy `sortino_ratio`, `recovery_factor`, `MonteCarlo` / `monte_carlo_drawdown` (seeded shuffling without replacement) in `stats.py`; `research/diagnostics.py` (`DiagnosticsReport`, `evaluate_diagnostics`, `SensitivityReport`, `parameter_sensitivity` with fragile-grid flag); emitted in `research.py` `baseline`, `basket`, and `momentum` JSON reports and console output; documented in `docs/09_RESEARCH.md` §3.1 | Diagnostic only: `Summary`, trial ledger schema, and E1/holdout rules are unchanged | `12.3` `FEATURE_SET_VERSION = 4` |
 | 2026-12-24 | 12.3 FEATURE_SET_VERSION = 4 | Bumped `FEATURE_SET_VERSION = 4` in `market/feature_registry.py` with 8 TF features (`dist_ema100_atr`, `candle_streak`, `momentum_accel_atr`, `sweep_high`, `sweep_low`, `bos_dir`, `fvg_bull_atr`, `fvg_bear_atr`) + 6 context features (`ctx.hour_utc`, `ctx.minutes_since_session_open`, `ctx.dist_session_vwap_atr`, `ctx.dist_prev_session_high_atr`, `ctx.dist_prev_session_low_atr`, `ctx.est_cost_in_r`), exact mirror rules, `feature_version()` lookup, and `build_snapshot` helpers in `market/features.py`; updated `agents/prompting.feature_table` to omit v4+ features so released v1/v2 prompts keep their exact inputs; documented in `docs/02_DATA_MODEL.md` §3 | `ctx.hour_utc` uses trigger-bar close hour in UTC; `ctx.dist_session_vwap_atr` uses UTC-day tick-volume typical price; `ctx.est_cost_in_r` assumes `1.5 × trigger ATR14` stop distance; v1/v2 golden files untouched | `12.4` Meta-labeling (Model B) + expected-net-R ranker |
+| 2026-12-24 | 12.4 Meta-labeling (Model B) + ranker | Pure-NumPy `research/meta_label.py` (`MetaConfig`, `MetaModel`, `MetaPrediction`, `MetaGate`, `MetaFold`, `MetaWalkForwardResult`, `RankedCandidate`): safe entry-time numeric feature selection (reuses `entry_feature`), training-fold median imputation & standardization, unpenalized-intercept L2 Logistic Regression (IRLS/Newton-Raphson) for `P(net R > 0)` (exact constant handling on single-class folds), closed-form Ridge heads for `E[net R]`, `E[MAE]`, `E[MFE]`, `E[hold minutes]`, purged & embargoed anchored walk-forward (`purged_meta_walk_forward`), Brier vs. base-rate score, `rank_candidates` (threshold + symbol dedupe + `max_picks`), and promotion gate comparing filtered OOS vs. baseline; documented in `docs/09_RESEARCH.md` §3.2 | Zero new deps (ADR required before sklearn/XGBoost); standalone research module (CLI wiring deferred until long export yields enough signals) | `12.5` Deterministic exit upgrades (`research/basket/` first) |
 
 ## Decisions log
 
