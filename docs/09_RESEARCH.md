@@ -418,3 +418,76 @@ Both families respect the engine's weekend and pre-close flattens, so no exempti
 its own time exit instead of `position_management.time_stop_bars` (per-strategy exits, 11.6), a daily
 decision clock (`tsmom_daily`) or an exchange-session clock (`intraday_momentum`), and, for `tsmom_daily`, the
 continuing position re-sized each day by its new stop.
+
+---
+
+## 10. Fast-run candidates: Aftershock Reload & BTCUSD Overnight Seasonality
+
+Pre-registered 2026-12-25, **before any run**. Every rule, parameter, universe, stress check and placebo is
+fixed here; nothing is tuned after results are seen. A failing hypothesis is reported and skipped, not
+re-specified. None of these candidates was searched on the 2025-07-05 → 2026-09-28 Vantage export, so the
+export uses the standard locked holdout (`holdout.py`, `holdout_fraction = 0.25`; pre-holdout
+2025-07-05 → 2026-06-08, holdout 2026-06-08 → 2026-09-28). The holdout is spent **only** if the walk-forward
+part of E1 passes.
+
+### 10.1 Hypotheses (3 ledger hypotheses, BH-FDR across the whole ledger)
+
+| Hypothesis | Market & TF | Rules (closed bars only) | Stop / Exit / Risk |
+|---|---|---|---|
+| `aftershock_reload_h1` v1.0 | `XAUUSD`, `BTCUSD` pooled on `H1` | **Shock (3 bars `[i-2..i]`):** `|close[i] − open[i-2]| ≥ 2.0 × avg_range20` (`i-22..i-3`, strictly before the shock) **and** at least 1 of the 3 bars has `tick_volume ≥ 1.3 × avg_vol20` (`i-22..i-3`). Direction = sign(`close[i] − open[i-2]`). Origin = 3-bar low (bull) / high (bear); extreme = 3-bar high (bull) / low (bear); one watch at a time per symbol. **Reload (next ≤ 18 closed bars `j`):** cancel if `close[j]` breaks shock origin. Eligible once running pullback extreme reaches **20%–80%** of shock range (`extreme − origin`) with **≥ 2 counter-closes** (`close < open` bull, `>` bear). **Entry trigger:** `close[j] > high[j-1]` (bull) / `< low[j-1]` (bear) **and** `close[j]` on trend side of `EMA(200)[j]`. | Market entry at next path bar open (`max_entry_delay = 3d` so post-break/weekend opens fill cleanly). Initial SL at running pullback extreme (ask side for SELL: `+ spread[j]`), floored at `0.3 × ATR14` and capped (clamped) at `3.0 × ATR14` (MetaTrader `iATR` on signal TF). No TP; **causal tighten-only trailing stop** at `3.5 × ATR14` (entry ATR), updated after each closed path bar. `XAUUSD` flattens Friday `23:50` server time; `BTCUSD` trades weekends. One position per symbol. |
+| `aftershock_reload_h4` v1.0 | `XAUUSD`, `BTCUSD` pooled on `H4` | Exact same rules and parameters on `H4` (zero extra degrees of freedom). | Identical to `aftershock_reload_h1`. |
+| `btc_overnight_seasonality` v1.0 | `BTCUSD` only | Inspired by Padyšák & Vojtko (via Quantpedia): every UTC calendar day, go **LONG** at `22:00 UTC` (mapped to Vantage server time via `ServerClock("America/New_York", 7)` so `22:00 UTC` is `01:00` server in US summer and `00:00` server in US winter). | Market entry at next path bar open (`max_entry_delay = 15 min`). Catastrophe stop / R unit = `1.0 × ATR20(D1)` (last closed D1 bar; MetaTrader `iATR`). No TP; `max_hold = 120 min` (`00:00 UTC` exit). |
+
+Note on `XAUUSD_MonthEdge`: **deferred** until Roadmap 11.1 exports multi-year M30 history (`2020–2023` vs
+`2024–2026` strict OOS split). Its nominal `4:1` SL:TP (`0.25R` target) also requires per-strategy stop bands
+(Phase 11.6), because the live `risk/stops.py` planner clamps RR to `[1.2, 4.0]`.
+
+### 10.2 Data, costs, stress checks and placebos
+
+- **Data:** `<repo>/data/history` (`VantageMarkets-Demo`, 2025-07-05 → 2026-09-28; server offset +180 min
+  stored; `BTCUSD M5` is capped starting 2025-10-08 and `M1` starting 2026-07-21, so `stitch()` uses
+  `M15 → M5 → M1` for `BTCUSD` and `M5 → M1` for `XAUUSD`). `tick_volume > 0` on 100% of bars.
+- **Costs:** real bar spread in every fill/exit (BTCUSD ≈ 1,694 pts = \$16.94; XAUUSD ≈ 20–21 pts) plus
+  `research.commission_per_lot` (0) and `research.slippage_points` (0). Swap is **not** charged here (the
+  existing `specs.json` carries no swap fields; `btc_overnight_seasonality` holds 2 hours, `aftershock_reload`
+  may hold overnight so any survivor must be re-checked with swap after 11.1).
+- **Stress checks (diagnostics, not trials):** rerun every hypothesis at **2×** and **3×** bar spread.
+- **Placebos (diagnostics, not trials):**
+  - `aftershock_reload`: (a) **random-entry placebo** (same number of entries per symbol at seeded random
+    signal bars with the same ATR floor/cap and `3.5 × ATR` trail — verifies no trail/fill bias earns fake
+    positive R); (b) **reversed-side** check; (c) per-symbol and long/short splits.
+  - `btc_overnight_seasonality`: **all 11 other non-overlapping 2-hour UTC windows** (`00:00`, `02:00`, …,
+    `20:00` UTC), plus mean return in **bps** and **USD/BTC**, weekday (Mon–Fri) vs weekend (Sat–Sun), and
+    US summer (EDT) vs winter (EST).
+- **Pass mark:** E1 walk-forward checks (`oos_signals ≥ 200`, `oos_mean > 0`, `90% CI low > 0`, `≥ 60%` of 5
+  equal time segments positive, BH-FDR `q = 0.10` over the whole ledger). Passing still does **not** permit
+  live orders until E2 forward confirmation on live data and a Part B engine detector port.
+
+### 10.3 Results (run 2026-12-25 via `scripts/study_fast_candidates.py`)
+
+Walk-forward window `2025-07-05 → 2026-06-08`; locked holdout `2026-06-08 → 2026-09-28` **NOT spent**
+(all 3 hypotheses failed E1 walk-forward; BH-FDR survivors across the ledger: none).
+
+| Hypothesis | Trades | Mean R (net) | 90% CI | p | Win / PF / MaxDD | Segs + | 0× / 2× / 3× spread | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| `aftershock_reload_h1` (`XAUUSD` + `BTCUSD`) | 166 | +0.186R | [−0.173, +0.609] | 0.220 | 32% / 1.31 / 25.96R | 40% | +0.214 / +0.160 / +0.135 | **FAIL** (n, CI, folds, FDR) |
+| `aftershock_reload_h4` (`XAUUSD` + `BTCUSD`) | 45 | +0.261R | [−0.095, +0.647] | 0.145 | 44% / 1.54 / 5.35R | 80% | +0.269 / +0.252 / +0.244 | **FAIL** (n, CI, FDR) |
+| `btc_overnight_seasonality` (`22:00–00:00 UTC`) | 308 | −0.009R (−4.11 bps) | [−0.027, +0.008] | 0.814 | 45% / 0.86 / 5.36R | 40% | −0.003 / −0.015 / −0.021 | **FAIL** (mean, CI, folds, FDR) |
+
+Key diagnostic findings:
+
+- **`aftershock_reload` right-skew warning:** On seed 42, the random-entry placebo hit `+0.632R` (H1) and
+  `+0.996R` (H4) from single fat-tail outliers (`+34.75R` BTC crash, `+10.31R` XAU rally). A 50-seed placebo
+  check on H1 confirmed **no harness bug** — mean `+0.065R`, std `0.208R`, p10 `−0.129R`, p50 `+0.020R`, p90
+  `+0.361R`, average median `−0.983R` — placing real H1 (`+0.186R`) at only the **74th percentile** of random
+  coin-flip entries sharing the same `3.5 × ATR` trail. Long/short also flip sign between H1 (long −0.061R,
+  short +0.415R) and H4 (long +0.476R, short +0.072R), and H1 `seg 4` alone produced `+1.063R` while
+  `seg 0..3` averaged negative. Reversed-side placebo: −0.163R (H1), −0.107R (H4). Throughput is too slow to
+  validate on two symbols (15.0/mo H1, 4.1/mo H4).
+- **`btc_overnight_seasonality` is dead even gross of spread:** 0× spread averaged `−0.003R` (`−2.15 bps`,
+  `−\$12.89/BTC`); 1× real spread (`≈ \$16.94`) was `−4.11 bps` (`−\$29.98/BTC`). Weekday `−5.78 bps` vs
+  weekend `−0.18 bps`; summer EDT `−4.03 bps` vs winter EST `−4.24 bps` (DST mapping exact). Across all 12
+  non-overlapping 2-hour UTC windows, 11 of 12 were negative net of spread; `20:00 UTC` was `+2.30 bps`
+  (`+0.005R`, CI90 `[−0.010, +0.020]`, p=0.263, noise — **not** chased).
+
+

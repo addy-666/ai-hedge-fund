@@ -248,3 +248,20 @@ def test_outcomes_in_utc_net_of_costs() -> None:
     assert (timed.status, timed.direction, timed.exit_reason) == (
         VirtualStatus.EXPIRED, Direction.SHORT, CloseReason.TIME_STOP,
     )  # fmt: skip
+
+
+def test_trailing_stop_tightens_causally_for_buy_and_sell() -> None:
+    # BUY: enter 100, sl 98, trail 2.0. Bar 0 closes 105 -> sl becomes 103 (never hits on bar 0).
+    # Bar 1 closes 104 -> sl stays 103 (tighten-only). Bar 2 low 102.5 hits 103 -> +1.5R.
+    p_buy = path((100, 106, 99.5, 105), (105, 105.5, 103.5, 104), (104, 104.2, 102.5, 103))
+    t = trade(simulate(buy(stop_distance=2.0, trail_distance=2.0), p_buy))
+    assert (t.exit_reason, t.exit_minute, t.exit_price, t.r) == (
+        CloseReason.SL, MON + 2, pytest.approx(103.0), pytest.approx(1.5),
+    )  # fmt: skip
+    # SELL with spread 0.2: enter 100, sl 102, trail 2.0. Bar 0 closes 95 -> sl becomes 97.2 (ask).
+    # Bar 1 bid high 97.1 -> ask high 97.3 >= 97.2 -> exits 97.2 (+1.4R).
+    p_sell = path((100, 100.5, 94.5, 95), (95, 97.1, 94.8, 96), spread=0.2)
+    ts = trade(simulate(sell(stop_distance=2.0, trail_distance=2.0), p_sell))
+    assert (ts.exit_reason, ts.exit_minute, ts.exit_price, ts.r) == (
+        CloseReason.SL, MON + 1, pytest.approx(97.2), pytest.approx(1.4),
+    )  # fmt: skip
