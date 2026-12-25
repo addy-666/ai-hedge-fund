@@ -128,3 +128,29 @@ def test_read_columns_refuses_missing_bad_or_unordered_files(tmp_path: Path) -> 
     pq.write_table(pa.Table.from_pydict(rows, schema=hs.SCHEMA), path)
     with pytest.raises(hs.HistoryError, match="not strictly increasing"):
         hs.read_columns(tmp_path, "XAUUSD", Timeframe.H1)
+
+
+def test_volume_and_scale_spread(tmp_path: Path) -> None:
+    from aifund.research.basket.candles import scale_spread
+
+    m15 = Candles.of(
+        Timeframe.M15, [0, 15, 30, 45], [1, 2, 3, 4], [2, 3, 4, 5], [0.5, 1, 2, 3], [2, 3, 4, 4.5],
+        [0.1, 0.2, 0.3, 0.4], [10, 20, 30, 40],
+    )  # fmt: skip
+    h1 = m15.resample(Timeframe.H1)
+    assert h1.volume is not None
+    assert list(h1.volume) == [100.0]
+    empty = Candles.of(Timeframe.M15, [], [], [], [], [], volume=[]).resample(Timeframe.H1)
+    assert empty.volume is not None
+    assert len(empty.volume) == 0
+    with pytest.raises(ValueError, match="length"):
+        Candles.of(Timeframe.M1, [1, 2], [1, 1], [1, 1], [1, 1], [1, 1], volume=[10])
+    scaled = scale_spread(m15, 2.0)
+    assert list(scaled.spread) == pytest.approx([0.2, 0.4, 0.6, 0.8])
+    assert scaled.volume is not None
+    assert list(scaled.volume) == [10, 20, 30, 40]
+    t0 = datetime(2026, 3, 2, 10, tzinfo=UTC)
+    hs.write_bars(tmp_path, "XAUUSD", Timeframe.H1, [_bar(t0, 20)])
+    loaded = load(tmp_path, "XAUUSD", Timeframe.H1, 0.01, 120)
+    assert loaded.volume is not None
+    assert list(loaded.volume) == [1.0]
