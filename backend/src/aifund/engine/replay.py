@@ -241,6 +241,9 @@ def _check_virtual(report: ReplayReport, factory: sessionmaker[Session]) -> None
         if v.arm is VirtualArm.BLOCKED:
             if not gets_virtual_trade(d.outcome, reason) or v.blocked_by != d.reason_code:
                 report.violations.append(f"virtual trade {v.id} for a {d.outcome} / {d.reason_code} decision")
+        elif v.arm is VirtualArm.SHADOW_FREEFORM:
+            if not ((d.proposal or {}).get("freeform") or {}).get("tradable"):
+                report.violations.append(f"{v.arm} {v.id} although freeform did not decide a trade")
         elif _analyst_verdict(d.proposal) is None or not d.setups:  # the analyst ran (even if it failed)
             report.violations.append(f"{v.arm} {v.id} on a decision without an analyst or a setup")
         elif v.arm is VirtualArm.SHADOW_ANALYST and _analyst_verdict(d.proposal) != "PROPOSAL":

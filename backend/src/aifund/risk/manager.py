@@ -48,6 +48,8 @@ class RiskRequest:
     open_exposure: list[Exposure]
     bucket: str
     commission_per_lot: Decimal = Decimal(0)
+    # Multiplicative cap from decay/crisis/allocator/macro layers (clamped to [0, 1]; never upsizes)
+    risk_scale: Decimal = Decimal(1)
 
 
 @dataclass(frozen=True)
@@ -137,6 +139,13 @@ class RiskManager:
             margin_per_lot = await self._broker.calc_margin(side, req.spec.symbol, Decimal(1), entry)
         except BrokerError as exc:
             return reject(ReasonCode.INTERNAL_ERROR, f"broker calculator failed: {exc}")
+        scale = min(Decimal(1), max(Decimal(0), req.risk_scale)) if req.risk_scale.is_finite() else Decimal(0)
+        if scale < Decimal(1):
+            ws["risk_scale"] = format(scale, "f")
+        if scale == Decimal(0):
+            return reject(
+                ReasonCode.RISK_BELOW_MIN_LOT, "risk_scale is 0 (blocked by protection/macro/decay)"
+            )
         try:
             sizing = size_position(
                 SizingInputs(
@@ -149,7 +158,7 @@ class RiskManager:
                     commission_per_lot=req.commission_per_lot,
                     atr_pct_rank=req.atr_pct_rank,
                     drawdown_pct=drawdown_pct(req.equity_state),
-                    rule_risk_factor=d.risk_factor,
+                    rule_risk_factor=d.risk_factor * scale,
                 ),
                 req.spec,
                 self._cfg,

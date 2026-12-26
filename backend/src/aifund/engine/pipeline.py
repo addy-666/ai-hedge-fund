@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from aifund.agents.analyst import Analyst, AnalystInput, AnalystResult, Verdict
 from aifund.agents.committee import Committee, Deliberation
+from aifund.agents.macro_officer import MacroRiskOfficer, MacroRiskVerdict
 from aifund.agents.portfolio_manager import PortfolioManager, with_rules
 from aifund.config.evidence import (
     Deployment,
@@ -49,10 +50,11 @@ from aifund.domain.enums import (
     VirtualArm,
 )
 from aifund.domain.ids import new_id
-from aifund.domain.market import Bar, Position, SymbolSpec, Tick
+from aifund.domain.market import Bar, Deal, Position, SymbolSpec, Tick
 from aifund.domain.trade import gets_virtual_trade
 from aifund.domain.values import to_decimal
 from aifund.engine.calibration import CalibrationCache
+from aifund.engine.decay import StrategyDecayState, evaluate_strategy_health, risk_factor_of
 from aifund.engine.equity import EquityTracker
 from aifund.engine.rulebook import RulebookCache
 from aifund.execution.executor import ExecutionResult, Executor
@@ -60,6 +62,7 @@ from aifund.market.bar_clock import BarClosed
 from aifund.market.cross_asset import CrossAssetInput
 from aifund.market.feature_registry import tf_prefix
 from aifund.market.features import PortfolioContext, SnapshotError, build_snapshot
+from aifund.market.market_state import CrisisBrakeVerdict, compute_market_state, evaluate_crisis_brake
 from aifund.market.news import NewsCalendar
 from aifund.market.sessions import calendars
 from aifund.persistence.db import unit_of_work
@@ -68,10 +71,12 @@ from aifund.persistence.repositories.decisions import DecisionRepository
 from aifund.persistence.repositories.intents import IntentRepository
 from aifund.persistence.repositories.learning import RuleEvaluationRepository
 from aifund.persistence.repositories.market import FeatureSnapshotRepository
+from aifund.persistence.repositories.trades import TradeRepository
 from aifund.persistence.repositories.virtual import VirtualTradeRepository
 from aifund.ports.broker import BrokerError, BrokerPort, MarketDataPort
 from aifund.ports.system import ClockPort
 from aifund.reconcile.virtual import virtual_expiry
+from aifund.risk.allocator import allocate_risk_factors
 from aifund.risk.guards import GuardAction, GuardContext
 from aifund.risk.limits import Exposure, check_loss_limits, drawdown_pct
 from aifund.risk.manager import RiskManager, RiskRequest
@@ -82,6 +87,34 @@ from aifund.strategies.base import SetupDetector, TfRoles
 log = structlog.get_logger(__name__)
 BASELINE_CONFIDENCE = 70
 MAX_TICK_AGE = timedelta(seconds=60)
+
+
+def consecutive_losses_from_history(
+    closed_trades: Sequence[tuple[int, datetime, Decimal]],
+    exit_deals: Sequence[Deal],
+    open_position_ids: set[int],
+) -> int:
+    """Trailing count of consecutive net-losing closed positions (breakeven ``net >= 0`` resets).
+
+    Combines reconciled ``trades`` rows (covers history beyond the broker query window) with any
+    unreconciled finished position in ``exit_deals``. Open positions (partial closes) are excluded.
+    """
+    by_pos: dict[int, tuple[datetime, Decimal]] = {
+        pid: (closed_at, net) for pid, closed_at, net in closed_trades
+    }
+    pending: dict[int, list[Deal]] = defaultdict(list)
+    for d in exit_deals:
+        if d.position_id not in open_position_ids and d.position_id not in by_pos:
+            pending[d.position_id].append(d)
+    for pid, deals in pending.items():
+        by_pos[pid] = (max(d.time for d in deals), sum((d.net for d in deals), Decimal(0)))
+    streak = 0
+    for _, (_, net) in sorted(by_pos.items(), key=lambda kv: (kv[1][0], kv[0]), reverse=True):
+        if net < 0:
+            streak += 1
+        else:
+            break
+    return streak
 
 
 @dataclass
@@ -116,6 +149,7 @@ class DecisionRecord:
     shadows: list[dict[str, Any]] = field(default_factory=list)  # G-LLM shadow plans (docs/09 §7)
     committee: dict[str, Any] | None = None  # the committee's deliberation in shadow (roadmap 8.4)
     challenger: dict[str, Any] | None = None  # the challenger prompt's decision in shadow (roadmap 10.4)
+    freeform: dict[str, Any] | None = None  # open-ended shadow explorer (roadmap 13.8)
     decision_id: str = field(default_factory=new_id)
 
 
@@ -175,12 +209,16 @@ class DecisionPipeline:
         committee: Committee | None = None,
         calibration: CalibrationCache | None = None,
         challenger: Analyst | None = None,
+        freeform: Analyst | None = None,
+        macro_officer: MacroRiskOfficer | None = None,
     ) -> None:
         if cfg.committee.mode == "shadow" and committee is None:
             raise ValueError("committee.mode shadow needs the committee (specialists and critic: an LLM)")
         wants_challenger = cfg.strategy.challenger_prompt_version is not None and cfg.strategy.analyst_enabled
         if wants_challenger and analyst is not None and challenger is None:
             raise ValueError("strategy.challenger_prompt_version needs the challenger analyst (an LLM)")
+        if cfg.strategy.freeform_shadow_enabled and freeform is None:
+            raise ValueError("strategy.freeform_shadow_enabled needs the freeform analyst (an LLM)")
         if cfg.strategy.analyst_enabled and analyst is None and not cfg.strategy.baseline_enabled:
             raise ValueError(
                 "strategy.analyst_enabled needs an Analyst (an LLM); or enable the baseline instead"
@@ -193,9 +231,10 @@ class DecisionPipeline:
             strategy.baseline_enabled or (strategy.analyst_enabled and strategy.analyst_orders)
         )  # an analyst in shadow with the baseline off decides, records its shadows, and sends nothing
         override = cfg.engine.demo_orders_without_evidence  # DEMO-only (the config refuses it elsewhere)
+        bypass = cfg.engine.bypass_evidence_gates  # explicit opt-in toggle (ADR 0002)
         require_evidence(
             self._deployments(detectors), evidence, mode=cfg.engine.mode, dry_run=not sends_orders,
-            demo_override=override,
+            demo_override=override, bypass_all=bypass,
         )  # fmt: skip
         # G-LLM (docs/09 §7): outside SIM the analyst's decisions reach the Risk Manager only after sign-off
         require_g_llm(
@@ -205,6 +244,7 @@ class DecisionPipeline:
             mode=cfg.engine.mode,
             analyst_orders=cfg.strategy.analyst_orders and not cfg.strategy.dry_run,
             demo_override=override,
+            bypass_all=bypass,
         )
         self._analyst = analyst if cfg.strategy.analyst_enabled else None
         # confidence calibration per source (docs/04 §9): identity until a model is ACTIVE
@@ -218,6 +258,12 @@ class DecisionPipeline:
         # own (the analyst's calibration was fitted on another prompt), so its source has no model: identity
         self._challenger = challenger if self._analyst is not None else None
         self._challenger_pm = PortfolioManager(calibrator=self._calibration.calibrator("challenger"))
+        self._freeform = freeform if cfg.strategy.freeform_shadow_enabled else None
+        self._freeform_pm = PortfolioManager(calibrator=self._calibration.calibrator("freeform"))
+        self._macro = macro_officer if cfg.protection.macro_officer_enabled else None
+        self.last_crisis: CrisisBrakeVerdict | None = None
+        self.decay_states: dict[str, StrategyDecayState] = {}
+        self.last_macro: MacroRiskVerdict | None = None
         self._rulebook = rulebook or RulebookCache(
             factory, clock, max_total_penalty=cfg.learning.max_total_penalty
         )
@@ -425,6 +471,17 @@ class DecisionPipeline:
             log.warning("challenger.failed", decision_id=inp.decision_id, error=error)
             return None
 
+    async def _explore_freeform(self, inp: AnalystInput) -> AnalystResult | None:
+        """Open-ended shadow analyst (roadmap 13.8): a failure is logged, never touches the decision."""
+        if self._freeform is None:
+            return None
+        try:
+            return await self._freeform.analyse(inp)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            log.warning("freeform.failed", decision_id=inp.decision_id, error=error)
+            return None
+
     def _stop_atr(self, snapshot: FeatureSnapshot, roles: TfRoles) -> Decimal | None:
         """ATR on the configured stops timeframe, as the Risk Manager receives it."""
         stops_tf = roles.trigger if self._cfg.risk.stops.atr_tf == "trigger" else roles.setup
@@ -506,6 +563,16 @@ class DecisionPipeline:
         cross = await self._cross_input(event.symbol, bars)
         positions = await self._broker.positions()
         own = [p for p in positions if p.magic == self._cfg.engine.magic]
+        deals = await self._broker.deals_between(now - timedelta(days=7), now)
+        symbol_exits = [
+            d
+            for d in deals
+            if d.symbol == event.symbol and d.magic == self._cfg.engine.magic and d.entry is not DealEntry.IN
+        ]
+        symbol_closed = await self._tx(lambda s: TradeRepository(s, self._clock).recent_closed(event.symbol))
+        symbol_loss_streak = consecutive_losses_from_history(
+            symbol_closed, symbol_exits, {p.position_id for p in own}
+        )
         try:
             snapshot = build_snapshot(
                 symbol=event.symbol,
@@ -516,7 +583,9 @@ class DecisionPipeline:
                 as_of=now,
                 tick=tick,
                 min_bars=profile.bars_per_tf,
-                portfolio=PortfolioContext(len(own), 0.0, 0.0, 0, float(drawdown_pct(equity_state))),
+                portfolio=PortfolioContext(
+                    len(own), 0.0, 0.0, symbol_loss_streak, float(drawdown_pct(equity_state))
+                ),
                 news_minutes=news_minutes,
                 cross_asset=cross,
             )
@@ -538,7 +607,12 @@ class DecisionPipeline:
         for detector in self._detectors(sym_cfg, roles):
             candidates += detector.detect(snapshot)
         record.setups = [c.model_dump(mode="json") for c in candidates]
-        if not candidates:
+        wants_no_setup_freeform = (
+            self._freeform is not None
+            and self._cfg.strategy.freeform_include_no_setup
+            and isinstance(atr, float)
+        )
+        if not candidates and not wants_no_setup_freeform:
             self._end(record, DecisionOutcome.NO_SETUP, None, "")
         if not isinstance(atr, float):
             self._end(record, DecisionOutcome.ERROR, ReasonCode.INSUFFICIENT_BARS, "no trigger ATR")
@@ -558,24 +632,35 @@ class DecisionPipeline:
             return RuleContext(sym_cfg.canonical, direction, setup_tag, roles.trigger.value, features)
 
         threshold = self._cfg.risk.confidence_threshold
-        raw_baseline, baseline_proposal = self._baseline(record.decision_id, event.symbol, candidates)
-        baseline_rules = rules.evaluate(
-            rule_context(raw_baseline.direction, raw_baseline.setup_tag, BASELINE_CONFIDENCE)
+
+        def record_freeform(free_res: AnalystResult | None) -> None:
+            if free_res is None:
+                return
+            record.freeform = {
+                "prompt_version": free_res.prompt_version, "verdict": free_res.verdict.value,
+                "model": free_res.model, "cost_usd": str(free_res.cost_usd), "proposal": free_res.raw,
+                "tradable": False,
+            }  # fmt: skip
+            if free_res.verdict is Verdict.PROPOSAL and free_res.proposal is not None:
+                fp = free_res.proposal
+                free_rules = rules.evaluate(rule_context(fp.direction, fp.setup_tag, fp.confidence))
+                chosen_f = self._freeform_pm.decide(
+                    decision_id=record.decision_id, symbol=event.symbol, proposal=fp, rules=free_rules
+                )
+                record.freeform["final_confidence"] = chosen_f.decision.final_confidence
+                if _tradable(free_rules, chosen_f.decision, threshold):
+                    record.freeform["tradable"] = True
+                    arm = _Blocked(event, sym_cfg, roles, spec, tick, snapshot, chosen_f.decision)
+                    self._shadow(record, VirtualArm.SHADOW_FREEFORM, arm)
+
+        position = next((p for p in own if p.symbol == event.symbol), None)
+        portfolio = (
+            f"{len(own)} open positions, equity {account.equity}, "
+            f"drawdown {drawdown_pct(equity_state):.2f}%, "
+            f"today {account.equity - equity_state.day_start_equity:+.2f}"
         )
-        baseline = with_rules(raw_baseline, baseline_rules)
-        verdict = None
-        taken: RuleVerdict = baseline_rules
-        if self._analyst is None:
-            record.confidence, record.prompt_version = BASELINE_CONFIDENCE, self._version
-            record.proposal, decision = baseline_proposal, baseline
-        else:
-            position = next((p for p in own if p.symbol == event.symbol), None)
-            portfolio = (
-                f"{len(own)} open positions, equity {account.equity}, "
-                f"drawdown {drawdown_pct(equity_state):.2f}%, "
-                f"today {account.equity - equity_state.day_start_equity:+.2f}"
-            )
-            lessons = rules.lessons(
+        lessons = (
+            rules.lessons(
                 [
                     rule_context(direction, c.setup_tag, None)
                     for c in candidates
@@ -584,23 +669,52 @@ class DecisionPipeline:
                         else [Direction.LONG, Direction.SHORT]
                     )
                 ]
-            )  # fmt: skip
-            record.lessons_shown = [br.rule.rule_id for br in lessons]
-            bar_input = AnalystInput(
+            )
+            if self._analyst is not None or self._freeform is not None
+            else []
+        )  # fmt: skip
+        bar_input = (
+            AnalystInput(
                 decision_id=record.decision_id, symbol=event.symbol, snapshot=snapshot, roles=roles,
                 candidates=candidates, trigger_bars=bars[roles.trigger], trigger_atr=to_decimal(atr),
                 tick=tick, spread_points=spread_points, position=position, portfolio=portfolio,
                 lessons=[lesson(br) for br in lessons],
-            )  # fmt: skip
+            )
+            if self._analyst is not None or self._freeform is not None
+            else None
+        )  # fmt: skip
+
+        if not candidates:  # only reachable when self._freeform is active
+            assert bar_input is not None
+            record.stage = "SETUP"
+            record_freeform(await self._explore_freeform(bar_input))
+            self._end(record, DecisionOutcome.NO_SETUP, None, "")
+
+        raw_baseline, baseline_proposal = self._baseline(record.decision_id, event.symbol, candidates)
+        baseline_rules = rules.evaluate(
+            rule_context(raw_baseline.direction, raw_baseline.setup_tag, BASELINE_CONFIDENCE)
+        )
+        baseline = with_rules(raw_baseline, baseline_rules)
+        verdict = None
+        taken: RuleVerdict = baseline_rules
+        if self._analyst is None:
+            if bar_input is not None and self._freeform is not None:
+                record_freeform(await self._explore_freeform(bar_input))
+            record.confidence, record.prompt_version = BASELINE_CONFIDENCE, self._version
+            record.proposal, decision = baseline_proposal, baseline
+        else:
+            assert bar_input is not None
+            record.lessons_shown = [br.rule.rule_id for br in lessons]
 
             def committee_rules(direction: Direction, setup_tag: str, confidence: int) -> RuleVerdict:
                 return rules.evaluate(rule_context(direction, setup_tag, confidence))
 
-            # the committee and the challenger (when configured) decide concurrently, in shadow
-            analysis, deliberation, challenge = await asyncio.gather(
+            # the committee, challenger, and freeform explorer (when configured) run concurrently in shadow
+            analysis, deliberation, challenge, free_res = await asyncio.gather(
                 self._analyst.analyse(bar_input),
                 self._deliberate(bar_input, committee_rules),
                 self._challenge(bar_input),
+                self._explore_freeform(bar_input),
             )
             record.model, record.cost_usd, record.prompt_version = (
                 analysis.model, analysis.cost_usd, analysis.prompt_version,
@@ -663,6 +777,7 @@ class DecisionPipeline:
                         record.challenger["tradable"] = True
                         arm = _Blocked(event, sym_cfg, roles, spec, tick, snapshot, chosen_c.decision)
                         self._shadow(record, VirtualArm.SHADOW_CHALLENGER, arm)
+            record_freeform(free_res)
 
             if self._cfg.strategy.analyst_orders:  # G-LLM signed off (or SIM): the analyst decides
                 record.proposal = analyst_proposal
@@ -716,6 +831,8 @@ class DecisionPipeline:
             positions,
             own,
             to_decimal(atr),
+            deals=deals,
+            trigger_bars=bars[roles.trigger],
         )
         outcome = await self._risk.evaluate(request)
         record.risk_calc = outcome.worksheet
@@ -753,6 +870,78 @@ class DecisionPipeline:
                 result.detail,
             )
 
+    async def _protection_scale(
+        self,
+        *,
+        sym_cfg: SymbolConfig,
+        setup_tag: str | None,
+        trigger_bars: Sequence[Bar],
+        closed_trades: Sequence[tuple[int, datetime, Decimal]],
+        now: datetime,
+    ) -> Decimal:
+        """Compose cap-only scaling from decay (12.6), crisis brake (13.4), allocator (13.5), macro (13.6)."""
+        prot = self._cfg.protection
+        scale = Decimal("1")
+        health_factors: dict[str, Decimal] = {}
+        strategy_id = setup_tag or sym_cfg.canonical
+
+        if prot.crisis_brake_enabled:
+            state = compute_market_state([float(b.close) for b in trigger_bars])
+            verdict = evaluate_crisis_brake(state)
+            self.last_crisis = verdict
+            scale *= verdict.heat_scale
+
+        if prot.decay_enabled:
+            prev = self.decay_states.get(strategy_id, StrategyDecayState(strategy_id=strategy_id))
+            # Convert reconciled closed net P&L oldest-first into normalized sign/unit R proxy if R absent
+            ordered = sorted(closed_trades, key=lambda row: (row[1], row[0]))
+            mags = [abs(float(r[2])) for r in ordered if r[2] != 0]
+            unit = (sum(mags) / len(mags)) if mags else 1.0
+            live_r = [float(r[2]) / unit for r in ordered]
+            updated = evaluate_strategy_health(prev, live_r=live_r)
+            self.decay_states[strategy_id] = updated
+            h_factor = risk_factor_of(updated.status)
+            health_factors[strategy_id] = h_factor
+            scale *= h_factor
+
+        if prot.allocator_enabled and closed_trades:
+            ordered = sorted(closed_trades, key=lambda row: (row[1], row[0]))
+            mags = [abs(float(r[2])) for r in ordered if r[2] != 0]
+            unit = (sum(mags) / len(mags)) if mags else 1.0
+            daily: dict[Any, float] = {}
+            regime_r: list[float] = []
+            for _, close_t, net in ordered:
+                d = close_t.date()
+                rv = float(net) / unit
+                daily[d] = daily.get(d, 0.0) + rv
+                regime_r.append(rv)
+            alloc = allocate_risk_factors(
+                {strategy_id: daily},
+                {strategy_id: regime_r},
+                health_factors=health_factors or None,
+                crisis_heat_scale=self.last_crisis.heat_scale if self.last_crisis else Decimal("1"),
+            )
+            scale = min(scale, alloc.factors.get(strategy_id, Decimal("1")))
+
+        if self._macro is not None:
+            calendar = self._news() if self._news is not None else None
+            notices = (
+                [
+                    f"{e.impact} {e.currency} {e.title}"
+                    for e in getattr(calendar, "events", ())
+                    if e.currency in sym_cfg.news_currencies
+                ]
+                if calendar is not None
+                else []
+            )
+            macro = await self._macro.assess(notices, now=now)
+            self.last_macro = macro
+            if any(ccy in sym_cfg.news_currencies for ccy in macro.directive.blackout_currencies):
+                return Decimal("0")
+            scale *= macro.directive.risk_scale
+
+        return min(Decimal("1"), max(Decimal("0"), scale))
+
     async def _risk_request(
         self,
         event: BarClosed,
@@ -767,6 +956,9 @@ class DecisionPipeline:
         positions: list[Position],
         own: list[Position],
         trigger_atr: Decimal,
+        *,
+        deals: Sequence[Deal] | None = None,
+        trigger_bars: Sequence[Bar] = (),
     ) -> RiskRequest:
         now = self._clock.now()
         day_start = self._equity.day_start or now
@@ -774,7 +966,8 @@ class DecisionPipeline:
         close = snapshot.features.get(f"{tf_prefix(roles.trigger)}.close")
 
         # facts for the guards and exposure (live broker state + our own records)
-        deals = await self._broker.deals_between(now - timedelta(days=7), now)
+        if deals is None:
+            deals = await self._broker.deals_between(now - timedelta(days=7), now)
         mine = [d for d in deals if d.symbol == event.symbol and d.magic == self._cfg.engine.magic]
         trades_today = len([d for d in mine if d.entry is DealEntry.IN and d.time >= day_start])
         # roadmap 10.8-10.9: the strategy's family; with family slots, cooldowns and flip-flops are its own
@@ -784,7 +977,9 @@ class DecisionPipeline:
         tags = committee.family_tags(family) if slots else None
         position_ids = sorted({p.position_id for p in own} | {d.position_id for d in mine})
 
-        def _facts(s: Session) -> tuple[list[Direction], int, dict[int, Any], int]:
+        def _facts(
+            s: Session,
+        ) -> tuple[list[Direction], int, dict[int, Any], int, list[tuple[int, datetime, Decimal]]]:
             directions = DecisionRepository(s, self._clock).recent_directions(
                 event.symbol, roles.trigger.value, setup_tags=tags
             )
@@ -792,10 +987,11 @@ class DecisionPipeline:
             reversals = repo.count_since(event.symbol, IntentKind.REVERSE_CLOSE, day_start)
             opens = repo.filled_opens(position_ids)
             strategy_today = repo.opens_today(event.symbol, decision.setup_tag, day_start)
+            closed = TradeRepository(s, self._clock).recent_closed(event.symbol, setup_tags=tags)
             facts = {pid: (r.risk_money, r.volume, r.setup_tag) for pid, r in opens.items()}
-            return directions, reversals, facts, strategy_today
+            return directions, reversals, facts, strategy_today, closed
 
-        directions, reversals, open_facts, strategy_today = await self._tx(_facts)
+        directions, reversals, open_facts, strategy_today, closed_trades = await self._tx(_facts)
         families = {
             pid: committee.strategy_family(tag) for pid, (_, _, tag) in open_facts.items() if tag is not None
         }
@@ -804,9 +1000,24 @@ class DecisionPipeline:
             if d.entry is not DealEntry.IN and (not slots or families.get(d.position_id, family) == family)
         ]  # fmt: skip
         last_exit = max(exits, key=lambda d: d.time) if exits else None
-        bars_since = None
+        bars_since: int | None = None
+        last_close_was_loss = False
         if last_exit is not None:
             bars_since = int((now - last_exit.time) / timedelta(minutes=roles.trigger.minutes))
+            last_close_was_loss = last_exit.net < 0
+        elif closed_trades:
+            # Fallback to reconciled DB history when broker deal window ages out (e.g. H4/D1 cooldowns).
+            _, last_closed_at, last_closed_net = closed_trades[0]
+            bars_since = int((now - last_closed_at) / timedelta(minutes=roles.trigger.minutes))
+            last_close_was_loss = last_closed_net < 0
+        loss_streak = consecutive_losses_from_history(closed_trades, exits, {p.position_id for p in own})
+        risk_scale = await self._protection_scale(
+            sym_cfg=sym_cfg,
+            setup_tag=decision.setup_tag,
+            trigger_bars=trigger_bars,
+            closed_trades=closed_trades,
+            now=now,
+        )
         regime = snapshot.features.get("ctx.regime")
         cap = limits.strategy_daily_cap
         strategy_cap = cap.cap(family, regime if isinstance(regime, str) else None) if cap else None
@@ -848,7 +1059,7 @@ class DecisionPipeline:
                 broker_positions=[p for p in positions if p.symbol == event.symbol],
                 in_flight_intents=0,
                 bars_since_last_close=bars_since,
-                last_close_was_loss=bool(last_exit and last_exit.net < 0),
+                last_close_was_loss=last_close_was_loss,
                 trades_today=trades_today,
                 reversals_today=reversals,
                 recent_directions=directions,
@@ -856,9 +1067,11 @@ class DecisionPipeline:
                 position_families=known,
                 trades_today_strategy=strategy_today,
                 strategy_cap=strategy_cap,
+                consecutive_losses=loss_streak,
             ),
             open_exposure=exposure,
             bucket=sym_cfg.correlation_bucket,
+            risk_scale=risk_scale,
         )
 
     async def _persist(self, event: BarClosed, record: DecisionRecord, latency_ms: int) -> None:
@@ -903,7 +1116,12 @@ class DecisionPipeline:
 
 def _with_shadows(record: DecisionRecord) -> dict[str, Any] | None:
     """The proposal as stored: the analyst's (or the baseline's), with the shadow contenders' records."""
-    extra = {k: v for k, v in (("committee", record.committee), ("challenger", record.challenger)) if v}
+    pairs = (
+        ("committee", record.committee),
+        ("challenger", record.challenger),
+        ("freeform", record.freeform),
+    )
+    extra = {k: v for k, v in pairs if v}
     if not extra:
         return record.proposal
     return {**(record.proposal or {}), **extra}

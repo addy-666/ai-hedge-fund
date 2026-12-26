@@ -121,6 +121,7 @@ async def replay(
     committee_mode: str | None = None,
     extra: dict | None = None,  # type: ignore[type-arg]  # more series for the feed (cross-asset references)
     challenger: Analyst | None = None,
+    freeform: Analyst | None = None,
     detectors: Callable[[SymbolConfig, TfRoles], list[Any]] | None = None,
     families: dict[str, list[str]] | None = None,  # committee.families: the strategy families (10.8)
     risk_config: RiskConfig | None = None,
@@ -159,7 +160,7 @@ async def replay(
         cfg, broker=broker, market=feed, factory=factory, clock=clock, executor=executor, risk=risk,
         detectors=detectors or hourly, equity=tracker, account_id="acc",
         profile_override={"intraday_m15": profile}, analyst=analyst,
-        news=news, committee=committee, challenger=challenger,
+        news=news, committee=committee, challenger=challenger, freeform=freeform,
     )  # fmt: skip
     bar_clock = BarClock(feed, clock, [("XAUUSD", Timeframe.M15)], DecisionCursorStore(factory))
     manager = PositionManager(cfg.position_management, cfg.risk.stops, magic=cfg.engine.magic, account=1)
@@ -420,7 +421,7 @@ async def test_cross_asset_features_reach_every_snapshot(
     with factory() as s:
         rows = s.scalars(select(FeatureSnapshotRow)).all()
     assert rows
-    assert all(r.feature_set_version == 3 for r in rows)
+    assert all(r.feature_set_version == 4 for r in rows)
     known = [r.features["xa.eurusd.ret24_z"] for r in rows]
     assert all(isinstance(v, float) for v in known)  # every decision saw a fresh EURUSD bar
     assert all(r.features["xa.eurusd.corr100"] is not None for r in rows)

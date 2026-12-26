@@ -53,6 +53,8 @@ class EngineConfig(_Strict):
     # roadmap 10.11 (operator decision 2026-10-06): in DEMO only, send orders for detectors without E1
     # evidence and for an analyst without a G-LLM sign-off: the L2 order plumbing soaks before an edge exists.
     demo_orders_without_evidence: bool = False
+    # ADR 0002: opt-in toggle to waive E1/E2/G-LLM in any mode (incl. LIVE); hard risk limits stay on.
+    bypass_evidence_gates: bool = False
 
     _hhmm = field_validator("trading_day_boundary")(_check_hhmm)
 
@@ -90,6 +92,12 @@ class StrategyConfig(_Strict):
     # (SHADOW_CHALLENGER virtual trades; Analytics compares them). Never orders: to trade with it, make it
     # analyst_prompt_version, which needs its own G-LLM sign-off. Idle while the analyst is off.
     challenger_prompt_version: int | None = Field(default=None, ge=1)
+    # roadmap 13.8: open-ended exploratory analyst (analyst_open_v<n>.j2, require_setup=False) in
+    # SHADOW_FREEFORM only. Never sends orders. Set freeform_include_no_setup=true to also call it on
+    # NO_SETUP bars (otherwise it runs only beside candidate bars to bound LLM spend).
+    freeform_shadow_enabled: bool = False
+    freeform_prompt_version: int = Field(default=1, ge=1)
+    freeform_include_no_setup: bool = False
 
     @model_validator(mode="after")
     def _orders_need_the_analyst(self) -> StrategyConfig:
@@ -370,11 +378,19 @@ class GuardsConfig(_Strict):
     # flip-flop lock are judged within the family. Off = one engine position per symbol as before.
     family_slots: bool = False
     hedge_across_families: bool = False  # an opposite signal of another family opens a hedge (needs slots)
+    # roadmap 12.1: extended cooldown after N consecutive net-losing closed positions (both set or both null)
+    max_consecutive_losses: int | None = Field(default=None, ge=1, le=50)
+    cooldown_bars_after_loss_streak: int | None = Field(default=None, ge=1, le=1000)
 
     @model_validator(mode="after")
     def _hedge_needs_slots(self) -> Self:
         if self.hedge_across_families and not self.family_slots:
             raise ValueError("guards.hedge_across_families needs guards.family_slots")
+        if (self.max_consecutive_losses is None) != (self.cooldown_bars_after_loss_streak is None):
+            raise ValueError(
+                "guards.max_consecutive_losses and guards.cooldown_bars_after_loss_streak "
+                "must both be set or both be null"
+            )
         return self
 
 
@@ -525,18 +541,18 @@ class AlertsConfig(_Strict):
 
 
 class ResearchConfig(_Strict):
-    """Evidence gates and research defaults (docs/09 §7). Change a threshold only with a decisions-log entry:
-    the gates exist to reject strategies, and lowering one to let a strategy through defeats them."""
+    """Evidence gates and research defaults (docs/09 §7, ADR 0002). Defaults were lightened per operator
+    decision (2026-12-25) while keeping E1/E2/G-LLM active on LIVE unless explicitly bypassed."""
 
     holdout_fraction: Decimal = Field(default=Decimal("0.25"), ge=Decimal("0.1"), le=Decimal("0.5"))
     folds: int = Field(default=4, ge=2, le=20)
     min_train_signals: int = Field(default=30, ge=5)
-    fdr_q: Decimal = Field(default=Decimal("0.10"), gt=0, le=Decimal("0.2"))
-    min_oos_signals: int = Field(default=200, ge=30)
-    min_positive_fold_share: Decimal = Field(default=Decimal("0.6"), ge=Decimal("0.5"), le=1)
-    min_holdout_signals: int = Field(default=60, ge=20)
-    min_forward_signals: int = Field(default=100, ge=30)
-    min_paired_signals: int = Field(default=150, ge=30)
+    fdr_q: Decimal = Field(default=Decimal("0.15"), gt=0, le=Decimal("0.2"))
+    min_oos_signals: int = Field(default=80, ge=30)
+    min_positive_fold_share: Decimal = Field(default=Decimal("0.5"), ge=Decimal("0.5"), le=1)
+    min_holdout_signals: int = Field(default=30, ge=20)
+    min_forward_signals: int = Field(default=30, ge=30)
+    min_paired_signals: int = Field(default=60, ge=30)
     max_months_to_evidence: int = Field(default=6, ge=1, le=36)
     commission_per_lot: Decimal = Field(default=Decimal(0), ge=0)  # round turn, account currency
     slippage_points: int = Field(default=0, ge=0)
@@ -584,6 +600,17 @@ class CrossAssetConfig(_Strict):
     references: list[ReferenceConfig] = Field(default_factory=list)
 
 
+class ProtectionConfig(_Strict):
+    """Runtime toggles wiring Phase 12/13 risk-reduction and ops modules (all cap-only; never upsize)."""
+
+    decay_enabled: bool = False  # 12.6 CUSUM / Page-Hinkley / slippage-drift hibernation ladder
+    crisis_brake_enabled: bool = False  # 13.4 multi-factor crisis heat brake
+    allocator_enabled: bool = False  # 13.5 correlation-aware risk parity + Bayesian regime tilt
+    macro_officer_enabled: bool = False  # 13.6 prompt-injection-hardened Macro Risk Officer (needs LLM key)
+    incubation_enabled: bool = False  # 13.3 E1 -> SHADOW_E2 forward confirmation registry
+    copilot_enabled: bool = True  # 13.7 read-only secret-redacted briefings and Q&A
+
+
 class TradingConfig(_Strict):
     engine: EngineConfig
     strategy: StrategyConfig = StrategyConfig()
@@ -598,6 +625,7 @@ class TradingConfig(_Strict):
     alerts: AlertsConfig = AlertsConfig()
     research: ResearchConfig = ResearchConfig()
     cross_asset: CrossAssetConfig = CrossAssetConfig()
+    protection: ProtectionConfig = ProtectionConfig()
 
     @model_validator(mode="after")
     def _cross_checks(self) -> Self:

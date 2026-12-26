@@ -141,6 +141,10 @@ def test_a_trending_pool_passes_e1_and_spends_the_holdout_once(
     assert set(data["per_symbol"]) == {"XAUUSD", "XAGUSD"}
     assert data["swap"] == {"XAUUSD": True, "XAGUSD": True}
     assert data["holdout"]["checks"][0]["passed"] is True
+    assert "diagnostics" in data
+    assert "sensitivity" in data
+    assert "robustness:" in printed
+    assert "sensitivity:" in printed
     assert run_script(root, out, "--family", "tsmom_daily", "--spend-holdout") == 0
     assert "already had its one look" in capsys.readouterr().out
 

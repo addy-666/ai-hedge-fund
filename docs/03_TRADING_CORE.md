@@ -259,10 +259,10 @@ see the cross-asset features (`prompting.feature_table` leaves `xa.*` out).
 | 4. Broker state | `positions_get(symbol)` + `orders_get(symbol)`: same-direction position/order with our magic | `DUPLICATE_SAME_DIRECTION` |
 | 5. Foreign exposure | Position on symbol with another magic (manual trade / other EA) and `block_if_foreign_position_on_symbol` | `FOREIGN_POSITION` |
 | 6. Per-symbol cap | Engine positions on symbol ≥ `max_positions_per_symbol` | `MAX_PER_SYMBOL` |
-| 7. Cooldown | Within `cooldown_bars_after_close` / `_after_loss` of last close on symbol | `COOLDOWN` |
+| 7. Cooldown | Within `cooldown_bars_after_close` / `_after_loss` — or `cooldown_bars_after_loss_streak` when consecutive net-losing closed positions ≥ `max_consecutive_losses` — of last close on symbol (scoped to the family when `family_slots` is on) | `COOLDOWN` |
 | 8. Daily cap | Trades today on symbol ≥ `max_trades_per_symbol_per_day` | `DAILY_SYMBOL_CAP` |
 
-Layer 4 uses **live broker state**, not the DB — the DB could be behind.
+Layer 4 uses **live broker state**, not the DB — the DB could be behind. Consecutive losses (roadmap 12.1) count trailing closed engine positions with `net < 0` (breakeven `net >= 0` resets), combining reconciled `trades` rows with any unreconciled finished position in the recent broker deal history (open partial closes excluded). `ctx.consecutive_losses_symbol` on the snapshot always counts symbol-wide across closed engine trades.
 
 ### 9.2 Reversal guard
 

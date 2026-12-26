@@ -131,10 +131,11 @@ def require_evidence(
     mode: Mode,
     dry_run: bool,
     demo_override: bool = False,
+    bypass_all: bool = False,
 ) -> None:
     """Gate E1 at startup: raise EvidenceError listing every deployment without passing evidence.
-    ``demo_override`` (``engine.demo_orders_without_evidence``, roadmap 10.11) waives it in DEMO only."""
-    if mode is Mode.SIM or dry_run or (demo_override and mode is Mode.DEMO):
+    ``demo_override`` (10.11) waives it in DEMO only; ``bypass_all`` (ADR 0002) waives it in any mode."""
+    if mode is Mode.SIM or dry_run or bypass_all or (demo_override and mode is Mode.DEMO):
         return
     problems = [p for d in deployments if (p := problem(d, records)) is not None]
     if problems:
@@ -194,10 +195,11 @@ def require_g_llm(
     mode: Mode,
     analyst_orders: bool,
     demo_override: bool = False,
+    bypass_all: bool = False,
 ) -> None:
     """Outside SIM the analyst may send orders only with a sign-off for this prompt version and model
-    (``demo_override``: waived in DEMO only, roadmap 10.11)."""
-    if mode is Mode.SIM or not analyst_orders or (demo_override and mode is Mode.DEMO):
+    (``demo_override``: DEMO only, 10.11; ``bypass_all``: any mode, ADR 0002)."""
+    if mode is Mode.SIM or not analyst_orders or bypass_all or (demo_override and mode is Mode.DEMO):
         return
     if not any(s.prompt_version == prompt_version and s.model == model for s in signoffs):
         raise EvidenceError(

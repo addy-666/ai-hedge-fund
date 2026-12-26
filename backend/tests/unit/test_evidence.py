@@ -151,6 +151,28 @@ def test_the_pipeline_refuses_to_start_without_evidence_outside_sim() -> None:
     pipeline(Mode.PAPER, evidence=True)
     with pytest.raises(EvidenceError, match="mtf_trend_pullback v1 on XAUUSD: no evidence record"):
         pipeline(Mode.PAPER, evidence=False)
+    # ADR 0002: explicit bypass_all waives E1/G-LLM even in LIVE; default False still enforces LIVE
+    with pytest.raises(EvidenceError):
+        pipeline(Mode.LIVE, evidence=False)
+    require_evidence(
+        [
+            Deployment(
+                MtfTrendPullback(ROLES), "XAUUSD", profile_key(Timeframe.M15, Timeframe.H1, (Timeframe.H4,))
+            )
+        ],
+        [],
+        mode=Mode.LIVE,
+        dry_run=False,
+        bypass_all=True,
+    )
+    require_g_llm(
+        [],
+        prompt_version="analyst_v1",
+        model="deepseek-chat",
+        mode=Mode.LIVE,
+        analyst_orders=True,
+        bypass_all=True,
+    )
 
 
 # ---------------------------------------------------------------- G-LLM (roadmap R.9)

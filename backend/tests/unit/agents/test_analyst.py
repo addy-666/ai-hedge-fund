@@ -121,3 +121,20 @@ async def test_candidate_without_a_direction_hint_accepts_either_side() -> None:
         proposal(direction="SHORT", invalidation_price=4161.0, target_price=4120.0), candidates=[free]
     )
     assert result.verdict is Verdict.PROPOSAL
+
+
+async def test_require_setup_false_accepts_freeform_tag_without_candidates() -> None:
+    llm = FakeLLM(
+        [
+            proposal(setup_tag="vwap_reclaim_long", invalidation_price=4155.0, target_price=4149.0),
+            proposal(direction="NONE", setup_tag="none", invalidation_price=None, target_price=None),
+        ]
+    )
+    freeform = Analyst(llm, CFG, playbooks=PLAYBOOKS, require_setup=False)
+    res = await freeform.analyse(analyst_input([]))
+    assert res.verdict is Verdict.PROPOSAL
+    assert res.proposal is not None
+    assert res.proposal.setup_tag == "vwap_reclaim_long"
+    assert (res.proposal.invalidation_price, res.proposal.target_price) == (None, None)
+    hold = await freeform.analyse(analyst_input([]))
+    assert (hold.verdict, hold.reason) == (Verdict.HOLD, ReasonCode.ANALYST_HOLD)

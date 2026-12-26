@@ -208,7 +208,7 @@ def test_registry_resolves_any_instrument_and_declares_mirrors() -> None:
         assert reg.mirror_of(bad) is None
     listed = reg.registry([H1], instruments=["eurusd"])
     assert {n for n in listed if n.startswith("xa.")} == {f"xa.eurusd.{b}" for b in BASES}
-    assert reg.FEATURE_SET_VERSION == 3
+    assert reg.FEATURE_SET_VERSION == 4
 
 
 def test_short_or_disjoint_histories_give_nulls() -> None:

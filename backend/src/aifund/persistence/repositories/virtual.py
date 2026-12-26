@@ -11,11 +11,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from aifund.domain.enums import VirtualArm, VirtualStatus
+from aifund.domain.enums import Side, VirtualArm, VirtualStatus
 from aifund.domain.errors import InvariantViolation
 from aifund.domain.ids import new_id
-from aifund.domain.trade import ContenderBar
-from aifund.persistence.tables import DecisionRow, VirtualTradeRow
+from aifund.domain.trade import ContenderBar, FreeformOutcome
+from aifund.persistence.tables import DecisionRow, FeatureSnapshotRow, VirtualTradeRow
 from aifund.ports.system import ClockPort
 
 ACTIVE = (VirtualStatus.PENDING, VirtualStatus.OPEN)
@@ -177,3 +177,36 @@ class VirtualTradeRepository:
                 )
             )
         return sorted(out, key=lambda b: (b.bar_time, b.symbol))
+
+    def freeform_outcomes(self, account_id: str, start: datetime, end: datetime) -> list[FreeformOutcome]:
+        """Completed SHADOW_FREEFORM virtual trades in [start, end), including NO_SETUP bars."""
+        rows = self._s.execute(
+            select(VirtualTradeRow, FeatureSnapshotRow.features)
+            .join(DecisionRow, VirtualTradeRow.decision_id == DecisionRow.id)
+            .outerjoin(FeatureSnapshotRow, VirtualTradeRow.snapshot_id == FeatureSnapshotRow.id)
+            .where(
+                VirtualTradeRow.account_id == account_id,
+                VirtualTradeRow.arm == VirtualArm.SHADOW_FREEFORM,
+                VirtualTradeRow.r_multiple.is_not(None),
+                DecisionRow.bar_time >= start,
+                DecisionRow.bar_time < end,
+            )
+            .order_by(DecisionRow.bar_time, VirtualTradeRow.symbol)
+        ).all()
+        out: list[FreeformOutcome] = []
+        for row, features in rows:
+            assert row.r_multiple is not None
+            snap = features if isinstance(features, dict) else {}
+            regime = snap.get("ctx.regime")
+            session = snap.get("ctx.session")
+            out.append(
+                FreeformOutcome(
+                    setup_tag=row.setup_tag or "none",
+                    direction="LONG" if row.side is Side.BUY else "SHORT",
+                    symbol=row.symbol,
+                    r_multiple=row.r_multiple,
+                    regime=str(regime) if isinstance(regime, str) else None,
+                    session=str(session) if isinstance(session, str) else None,
+                )
+            )
+        return out

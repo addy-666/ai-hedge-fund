@@ -275,6 +275,38 @@ symbol per day), not by shorter holds.
 | 11.9 | **The LLM's role per family**: the analyst confirms or vetoes a family's signal with regime and cross-asset context (G-LLM per family, shadow first); the researcher proposes variants of survivors only through the ledger | M | FakeLLM tests |
 | 11.10 | **Export DST fix**: convert each bar with the broker's DST rule (`engine.server_timezone`, e.g. New York + 7 h) instead of one offset; the research session calendars are then right for every season | S | Tests across both DST changes |
 
+## Phase 12 — Adaptive upgrades
+
+Cherry-picked upgrades (pure NumPy, preserving ADR 0001 and all safety invariants): executed one task at a
+time. Phase 11's long/swap export (`11.1`, `11.10`, `11.11`) and E1/E2 evidence gates remain mandatory before
+live orders.
+
+| # | Task | Size | DoD |
+|---|---|---|---|
+| 12.1 | **Consecutive-loss cooldown guard + live streak wiring** (`guards.max_consecutive_losses`, `guards.cooldown_bars_after_loss_streak`, `GuardContext.consecutive_losses`, `TradeRepository.recent_closed`, `consecutive_losses_from_history`, `ctx.consecutive_losses_symbol`, API `riskier()` check) | S | Money path tests first; 100% branch on `aifund.risk`; re-auth tested; breakeven resets; partial exits aggregated |
+| 12.2 | **Research robustness diagnostics**: Sortino ratio, recovery factor, Monte Carlo trade-order drawdown/ruin envelope, and parameter-sensitivity report in `stats.py` / `research/` / `scripts/research.py` | S | Pure NumPy, deterministic given seed; unit tests |
+| 12.3 | **`FEATURE_SET_VERSION = 4`**: session VWAP & distance, previous session H/L (Asia/London/NY), candle streak & momentum accel, entry-time sweep/FVG/BOS flags, cost-in-R, time-since-session-open / hour / dow | M | No lookahead; full mirror rules + reflected-market tests |
+| 12.4 | **Meta-labeling (Model B) + expected-net-R candidate ranker**: pure-NumPy L2-regularized Logistic Regression predicting `P(win)`, `E[net R]`, `E[MAE]`, `E[MFE]`, `E[hold]` on candidate trades inside purged chronological walk-forward (ADR before any sklearn/XGBoost) | L | Zero new deps; purged splits; beats unranked baseline OOS before promotion |
+| 12.5 | **Deterministic exit upgrades** (partial TP, swing-structure trail, setup-invalidation close): tested in `research/basket/` first; promoted to `risk/position_manager.py` only for validated upgrades | M | Walk-forward verified; 100% branch on `aifund.risk` |
+| 12.6 | **Per-strategy decay monitor + reversible hibernation ladder**: CUSUM / Page-Hinkley + live-vs-sim slippage drift moving strategies `ACTIVE` → `THROTTLED` → `SHADOW_HIBERNATION` (virtual trades continue) → `RETIRED` | M | Planted decay caught; virtual trades keep scoring hibernated strategy |
+
+## Phase 13 — Trading Jarvis & Autonomous Edge Factory
+
+Captures the full 5-layer autonomous Trading Jarvis plan (unified with `ADR 0001`: *"never let Jarvis modify its
+own referee"*). Executed after Phase 12; parallel operator prerequisites (`11.1`/`11.11` Windows MT5 long +
+multi-symbol + swap export, DeepSeek billing/credits + critic timeout tuning) remain outside this VM.
+
+| # | Task | Size | DoD |
+|---|---|---|---|
+| 13.1 | **Unified live runner (`11.6`–`11.7`) + export DST fix (`11.10`) + venue cost-model comparison** (raw-spread/futures/exchange spread/commission/slippage economics in research) | L | Closed-bar parity suite; DST transition tests; cost comparison report |
+| 13.2 | **Portfolio-marginal E1 gate + exit-policy search + closed-loop `researcher_v3.j2`**: reject high daily-R correlation clones vs. existing survivors; search stop/exit policies; feed `12.2` diagnostics, reviewer/auditor tags, regime gaps, and feature-idea proposals (holdout strictly hidden) | L | Correlation-clone rejection test; holdout isolation test; `released.json` updated |
+| 13.3 | **Autonomous `E1 → SHADOW_E2` incubation + dashboard approval**: auto-enroll E1-validated drafts into a live virtual-trade E2 shadow pool, score continuously, page on E2 pass; human click gates `config/playbooks/` promotion and live capital | M | E1→SHADOW_E2 integration test; dashboard approval + re-auth test |
+| 13.4 | **Continuous multi-factor regime state + crisis/execution-cost brake**: trend persistence, realized vol & vol-of-vol, cross-asset corr spike → 1.0, spread p99 & swap spike brakes (optional OOS HMM/Gaussian clustering) | M | Out-of-sample regime tests; crisis brake cuts gross heat deterministically |
+| 13.5 | **Correlation-aware risk parity (`11.8`) + bounded Bayesian/Thompson regime allocator**: inverse-vol × correlation shrinkage, slow posterior tilted by regime with strong priors and hard caps (`risk_factor <= 1`) | M | Pure NumPy; never exceeds configured caps; streak-chasing bounded |
+| 13.6 | **Macro / Event Risk Officer**: slow-cadence, prompt-injection-hardened LLM over economic calendars, CB/geopolitical events, and margin/holiday notices (`market/news.py`) emitting risk caps & event vetoes (never directional trades) | M | FakeLLM + injection-hardening tests; fail-closed caps |
+| 13.7 | **Autonomous Ops Co-Pilot**: Dashboard/Telegram daily briefings + interactive telemetry Q&A over `diagnose.py`, decay monitors, ledger diffs, shadow E2 progress, and LLM spend/credits | M | Deterministic briefing fixtures; redacted telemetry; no execution access |
+| 13.8 | *(Optional)* **Parameterized multi-bar strategy templates** (sweep→BOS/CHoCH, session breakout, displacement/FVG pullback) and/or shadow-only `analyst_v3.j2` (v4 features in `challenger` mode; not a replacement for deterministic/ML scoring) | L | Template parity tests; shadow G-LLM comparison net of LLM cost |
+
 ---
 
 ## Global quality gates (every phase)

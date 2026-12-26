@@ -320,8 +320,10 @@ def log_report(days: int) -> None:
         sample[key] = json.dumps(
             {k: v for k, v in rec.items() if k not in ("component", "logger")}, default=str
         )[:300]
+    from aifund.engine.copilot import redact_secrets
+
     table(
-        [(lvl, ev, n, sample[(lvl, ev)]) for (lvl, ev), n in counts.most_common(30)],
+        [(lvl, ev, n, redact_secrets(sample[(lvl, ev)])) for (lvl, ev), n in counts.most_common(30)],
         ("level", "event", "n", "last"),
     )
 

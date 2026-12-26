@@ -286,3 +286,68 @@ def test_walk_forward_resamples_by_the_cluster_key() -> None:
                          clusters=[o.entry_time.date() for o in oos])  # fmt: skip
     assert wf.summary == expected
     assert wf.summary != walk_forward({"a": days}, start=T0, end=END, folds=4).summary
+
+
+# ---------------------------------------------------------------- robustness metrics (roadmap 12.2)
+
+
+def test_hand_computed_sortino_and_recovery_factor() -> None:
+    from aifund.stats import recovery_factor, sortino_ratio
+
+    # r = [1, -1, 2, -0.5]: mean = 0.375; downside = [0, -1, 0, -0.5]; mean sq = 1.25 / 4 = 0.3125
+    # dd = sqrt(0.3125); sortino = 0.375 / sqrt(0.3125)
+    assert sortino_ratio([1, -1, 2, -0.5]) == pytest.approx(0.375 / np.sqrt(0.3125))
+    # target = 0.5 -> excess [0.5, -1.5, 1.5, -1.0]; mean = -0.125; downside sq = (2.25 + 1.0) / 4 = 0.8125
+    assert sortino_ratio([1, -1, 2, -0.5], target=0.5) == pytest.approx(-0.125 / np.sqrt(0.8125))
+    assert sortino_ratio([]) is None
+    assert sortino_ratio([1.0, 2.0]) is None  # zero downside deviation
+    assert sortino_ratio([D("1.0"), D("-1.0")]) == pytest.approx(0.0)
+
+    times = [T0 + timedelta(days=d) for d in (3, 0, 1, 2)]  # time order: 1, -1, -1, -1 -> total=-2, dd=3
+    assert recovery_factor([-1, 1, -1, -1], times=times) == pytest.approx(-2.0 / 3.0)
+    assert recovery_factor([-1, 1, -1, -1]) == pytest.approx(-1.0)  # input order: total=-2, dd=2
+    assert recovery_factor([]) is None
+    assert recovery_factor([1.0, 2.0]) is None  # zero drawdown
+    with pytest.raises(ValueError, match="same length"):
+        recovery_factor([1.0, 2.0], times=[T0])
+
+
+def test_monte_carlo_drawdown_properties_and_validation() -> None:
+    from aifund.stats import monte_carlo_drawdown
+
+    assert monte_carlo_drawdown([1.0]) is None
+    assert monte_carlo_drawdown([]) is None
+    with pytest.raises(ValueError, match="ruin_threshold_r"):
+        monte_carlo_drawdown([1.0, -1.0], ruin_threshold_r=0.0)
+    with pytest.raises(ValueError, match="resamples"):
+        monte_carlo_drawdown([1.0, -1.0], resamples=0)
+
+    # All wins -> zero drawdown in every shuffle
+    wins = monte_carlo_drawdown([1.0, 2.0, 0.5], resamples=100, seed=1, ruin_threshold_r=1.0)
+    assert wins is not None
+    assert (wins.observed_max_dd, wins.dd_p50, wins.dd_p95, wins.dd_p99, wins.dd_max, wins.ruin_prob) == (
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
+
+    # All losses -> every shuffle has max DD equal to total loss
+    losses = monte_carlo_drawdown([-1.0, -2.0, -0.5], resamples=100, seed=1, ruin_threshold_r=3.5)
+    assert losses is not None
+    assert losses.dd_p50 == pytest.approx(3.5)
+    assert losses.dd_max == pytest.approx(3.5)
+    assert losses.ruin_prob == 1.0
+
+    # Mixed trades: deterministic for seed, ordering monotone, ruin bounded in [0, 1]
+    x = [2.0, -1.0, 2.0, -1.0, -1.0, -1.0, 2.0, -1.0, 2.0, -1.0] * 3
+    a = monte_carlo_drawdown(x, seed=42, resamples=500, ruin_threshold_r=6.0)
+    b = monte_carlo_drawdown(x, seed=42, resamples=500, ruin_threshold_r=6.0)
+    assert a is not None
+    assert a == b
+    assert a.dd_p50 <= a.dd_p95 <= a.dd_p99 <= a.dd_max
+    assert 0.0 <= a.ruin_prob <= 1.0
+    assert "MC_DD p50=" in a.render()
+    assert "ruin(>=" in a.render()

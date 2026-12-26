@@ -35,6 +35,7 @@ from aifund.agents.analyst import Analyst
 from aifund.agents.auditor import Auditor
 from aifund.agents.committee import Committee
 from aifund.agents.critic import Critic
+from aifund.agents.macro_officer import MacroRiskOfficer
 from aifund.agents.reviewer import Reviewer
 from aifund.agents.specialists import Specialist
 from aifund.config.evidence import load_evidence, load_g_llm
@@ -157,6 +158,50 @@ def challenger_for(
     )
 
 
+def freeform_for(
+    settings: Settings,
+    cfg: TradingConfig,
+    factory: Any,
+    clock: ClockPort,
+    notifier: NotifierPort,
+    client: httpx.AsyncClient,
+) -> Analyst | None:
+    """Open-ended exploratory analyst in shadow (strategy.freeform_shadow_enabled, roadmap 13.8)."""
+    if not cfg.strategy.freeform_shadow_enabled:
+        return None
+    if settings.DEEPSEEK_API_KEY is None:
+        raise StartupError("strategy.freeform_shadow_enabled needs DEEPSEEK_API_KEY in .env")
+    return Analyst(
+        _llm(settings, cfg, factory, clock, notifier, client),
+        cfg.llm,
+        playbooks=PLAYBOOKS,
+        version=cfg.strategy.freeform_prompt_version,
+        require_setup=False,
+        prompt="analyst_open",
+        record_parse=_recorder(factory, clock),
+        agent="freeform",  # llm_calls.agent: spend tracked separately from analyst/challenger
+    )
+
+
+def macro_officer_for(
+    settings: Settings,
+    cfg: TradingConfig,
+    factory: Any,
+    clock: ClockPort,
+    notifier: NotifierPort,
+    client: httpx.AsyncClient,
+) -> MacroRiskOfficer | None:
+    """Prompt-injection-hardened Macro Risk Officer (protection.macro_officer_enabled, roadmap 13.6)."""
+    if not cfg.protection.macro_officer_enabled:
+        return None
+    if settings.DEEPSEEK_API_KEY is None:
+        raise StartupError("protection.macro_officer_enabled needs DEEPSEEK_API_KEY in .env")
+    return MacroRiskOfficer(
+        _llm(settings, cfg, factory, clock, notifier, client),
+        model=cfg.llm.auditor_model,
+    )
+
+
 def committee_for(
     settings: Settings,
     cfg: TradingConfig,
@@ -272,6 +317,7 @@ async def run_mt5(settings: Settings, loaded: LoadedConfig, factory: Any, live_c
                 analyst=analyst_for(settings, cfg, factory, clock, notifier, client),
                 committee=committee_for(settings, cfg, factory, clock, notifier, client),
                 challenger=challenger_for(settings, cfg, factory, clock, notifier, client),
+                freeform=freeform_for(settings, cfg, factory, clock, notifier, client),
                 learners=learners_for(settings, cfg, factory, clock, notifier, client),
                 vault_exporter=ReviewExporter(factory, clock, out_dir=EXPORTS, playbooks=PLAYBOOKS),
                 guardian=GuardianFiles(guardian_dir),
@@ -336,6 +382,7 @@ async def run_sim(settings: Settings, loaded: LoadedConfig, args: argparse.Names
             analyst=analyst_for(settings, cfg, factory, clock, notifier, client),
             committee=committee_for(settings, cfg, factory, clock, notifier, client),
             challenger=challenger_for(settings, cfg, factory, clock, notifier, client),
+            freeform=freeform_for(settings, cfg, factory, clock, notifier, client),
             learners=learners_for(settings, cfg, factory, clock, notifier, client),
         )
         engine = Engine(

@@ -62,6 +62,7 @@ class GuardContext:
     position_families: Mapping[int, str] = field(default_factory=dict)  # engine ticket -> family (known)
     trades_today_strategy: int = 0  # this strategy's (setup tag) opens on this symbol today
     strategy_cap: int | None = None  # its cap for today's regime; None: no strategy cap
+    consecutive_losses: int = 0  # trailing net-losing closed positions in cooldown scope (roadmap 12.1)
 
 
 @dataclass(frozen=True)
@@ -125,8 +126,16 @@ def evaluate_guards(
         return _reject(ReasonCode.MAX_PER_SYMBOL, f"{len(every)} engine position(s) on {ctx.symbol}")
     if ctx.bars_since_last_close is not None:
         needed = cfg.cooldown_bars_after_loss if ctx.last_close_was_loss else cfg.cooldown_bars_after_close
+        kind = "loss" if ctx.last_close_was_loss else "close"
+        if (
+            cfg.max_consecutive_losses is not None
+            and cfg.cooldown_bars_after_loss_streak is not None
+            and ctx.consecutive_losses >= cfg.max_consecutive_losses
+            and cfg.cooldown_bars_after_loss_streak > needed
+        ):
+            needed = cfg.cooldown_bars_after_loss_streak
+            kind = f"loss streak ({ctx.consecutive_losses})"
         if ctx.bars_since_last_close < needed:
-            kind = "loss" if ctx.last_close_was_loss else "close"
             return _reject(
                 ReasonCode.COOLDOWN, f"{ctx.bars_since_last_close}/{needed} bars since last {kind}"
             )

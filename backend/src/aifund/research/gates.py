@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+
+import numpy as np
 
 from aifund.config.trading_config import LearningConfig, ResearchConfig
+from aifund.research.signals import SignalOutcome
 from aifund.research.walkforward import WalkForwardResult
 from aifund.stats import Summary
 
@@ -98,4 +102,47 @@ def throughput(
         signals_per_month=rate,
         months_to=months_to,
         too_slow=e2 is None or e2 > research.max_months_to_evidence,
+    )
+
+
+def daily_r_series(outcomes: Sequence[SignalOutcome]) -> dict[date, float]:
+    """Sum realized net R by UTC entry date."""
+    totals: dict[date, float] = {}
+    for o in outcomes:
+        d = o.entry_time.date()
+        totals[d] = totals.get(d, 0.0) + float(o.r_net)
+    return totals
+
+
+def portfolio_marginal_check(
+    candidate_daily: Mapping[date, float],
+    existing_daily_by_id: Mapping[str, Mapping[date, float]],
+    *,
+    max_corr: float = 0.6,
+    min_overlap_days: int = 20,
+) -> GateCheck:
+    """Reject a candidate whose daily net R correlates >= ``max_corr`` with an existing survivor."""
+    if not existing_daily_by_id:
+        return GateCheck("portfolio_marginal", True, "first survivor in basket")
+    worst_id: str | None = None
+    worst_corr = -2.0
+    for sid, other in sorted(existing_daily_by_id.items()):
+        common = sorted(candidate_daily.keys() & other.keys())
+        if len(common) < min_overlap_days:
+            continue
+        x = np.array([candidate_daily[d] for d in common], dtype=float)
+        y = np.array([other[d] for d in common], dtype=float)
+        if float(np.std(x)) == 0.0 or float(np.std(y)) == 0.0:
+            continue
+        corr = float(np.corrcoef(x, y)[0, 1])
+        if corr > worst_corr:
+            worst_corr = corr
+            worst_id = sid
+    if worst_id is None:
+        return GateCheck("portfolio_marginal", True, f"overlap < {min_overlap_days} days with survivors")
+    ok = worst_corr < max_corr
+    return GateCheck(
+        "portfolio_marginal",
+        ok,
+        f"max daily-R corr {worst_corr:+.2f} vs {worst_id} (need < {max_corr:.2f})",
     )

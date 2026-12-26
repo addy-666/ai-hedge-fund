@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from aifund.domain.enums import TradeStatus
@@ -102,6 +103,34 @@ class TradeRepository:
         row.enriched_at = row.updated_at = self._clock.now()
         self._s.flush()
         return row
+
+    def recent_closed(
+        self, symbol: str, *, setup_tags: Sequence[str] | None = None, limit: int = 100
+    ) -> list[tuple[int, datetime, Decimal]]:
+        """Newest-first ``(position_id, close_time, net_pnl)`` of CLOSED engine trades on ``symbol``.
+
+        With ``setup_tags``, legacy trades lacking a tag (opened before 10.7) are included conservatively so
+        they count for every family.
+        """
+        q = (
+            select(TradeRow.position_id, TradeRow.close_time, TradeRow.net_pnl)
+            .where(
+                TradeRow.symbol == symbol,
+                TradeRow.status == TradeStatus.CLOSED,
+                TradeRow.close_time.is_not(None),
+                TradeRow.net_pnl.is_not(None),
+            )
+            .order_by(TradeRow.close_time.desc(), TradeRow.position_id.desc())
+            .limit(limit)
+        )
+        if setup_tags is not None:
+            q = q.where(or_(TradeRow.setup_tag.in_(setup_tags), TradeRow.setup_tag.is_(None)))
+        out: list[tuple[int, datetime, Decimal]] = []
+        for pid, close_time, net_pnl in self._s.execute(q).all():
+            assert close_time is not None  # guaranteed by WHERE above
+            assert net_pnl is not None
+            out.append((pid, close_time, net_pnl))
+        return out
 
     def _require(self, position_id: int) -> TradeRow:
         row = self.by_position(position_id)

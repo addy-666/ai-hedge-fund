@@ -61,6 +61,8 @@ class ResearchBrief:
     ledger: list[LedgerLine]
     tables: list[Table] = field(default_factory=list)
     instruments: list[str] = field(default_factory=list)  # cross-asset slugs with data (roadmap 10.3)
+    diagnostics_notes: list[str] = field(default_factory=list)  # 12.2/reviewer/corr gaps (never holdout)
+    exit_policy_notes: list[str] = field(default_factory=list)  # 12.5 exit-policy study summaries
 
 
 @dataclass(frozen=True)
@@ -191,6 +193,8 @@ class Researcher:
                 for line in brief.ledger
             ],
             tables=brief.tables,
+            diagnostics_notes=brief.diagnostics_notes,
+            exit_policy_notes=brief.exit_policy_notes,
         )
 
     async def propose(self, brief: ResearchBrief) -> ResearcherResult:

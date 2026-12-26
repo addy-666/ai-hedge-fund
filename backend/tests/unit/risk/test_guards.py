@@ -262,3 +262,53 @@ def test_without_a_family_the_slots_do_not_apply() -> None:
     verdict = run_slots(ctx, HEDGE)
     assert verdict.rejection is not None
     assert verdict.rejection.reason is ReasonCode.DUPLICATE_SAME_DIRECTION
+
+
+# ---------------------------------------------------------------- loss-streak cooldown (roadmap 12.1)
+
+STREAK = CFG.model_copy(update={"max_consecutive_losses": 3, "cooldown_bars_after_loss_streak": 12})
+
+
+def test_loss_streak_cooldown_disabled_when_null() -> None:
+    ctx = replace(BASE, bars_since_last_close=4, last_close_was_loss=True, consecutive_losses=5)
+    assert run(ctx, CFG).action is GuardAction.OPEN
+
+
+def test_loss_streak_below_threshold_uses_normal_cooldown() -> None:
+    ctx = replace(BASE, bars_since_last_close=4, last_close_was_loss=True, consecutive_losses=2)
+    assert run(ctx, STREAK).action is GuardAction.OPEN
+
+
+def test_loss_streak_at_or_above_threshold_extends_cooldown() -> None:
+    blocked = run(
+        replace(BASE, bars_since_last_close=11, last_close_was_loss=True, consecutive_losses=3),
+        STREAK,
+    )
+    assert blocked.action is GuardAction.REJECT
+    assert blocked.rejection is not None
+    assert blocked.rejection.reason is ReasonCode.COOLDOWN
+    assert blocked.rejection.detail == "11/12 bars since last loss streak (3)"
+    assert (
+        run(
+            replace(BASE, bars_since_last_close=12, last_close_was_loss=True, consecutive_losses=4),
+            STREAK,
+        ).action
+        is GuardAction.OPEN
+    )
+
+
+def test_loss_streak_does_not_shorten_a_stricter_loss_cooldown() -> None:
+    shorter = CFG.model_copy(
+        update={
+            "cooldown_bars_after_loss": 10,
+            "max_consecutive_losses": 2,
+            "cooldown_bars_after_loss_streak": 6,
+        }
+    )
+    blocked = run(
+        replace(BASE, bars_since_last_close=8, last_close_was_loss=True, consecutive_losses=3),
+        shorter,
+    )
+    assert blocked.rejection is not None
+    assert blocked.rejection.reason is ReasonCode.COOLDOWN
+    assert blocked.rejection.detail == "8/10 bars since last loss"

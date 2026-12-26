@@ -33,6 +33,7 @@ from aifund.agents.prompting import (
     candidate_lines,
     feature_table,
     fmt,
+    full_feature_table,
     intermarket_table,
     load_playbook,
     position_line,
@@ -131,6 +132,7 @@ class Analyst:
             ask=fmt(inp.tick.ask),
             spread_points=inp.spread_points,
             feature_table=feature_table(inp.snapshot),
+            full_feature_table=full_feature_table(inp.snapshot),  # analyst_open_v1+ (roadmap 13.8)
             intermarket=intermarket_table(inp.snapshot),  # analyst_v2+ (roadmap 10.4); v1 does not render it
             atr=fmt(inp.trigger_atr),
             candles=atr_candles(inp.trigger_bars, inp.trigger_atr),
@@ -200,16 +202,19 @@ class Analyst:
             result.verdict, result.proposal, result.reason = Verdict.HOLD, p, ReasonCode.ANALYST_HOLD
             result.detail = p.thesis
             return result
-        taken = [
-            c
-            for c in inp.candidates
-            if c.setup_tag == p.setup_tag and c.direction_hint in (p.direction, Direction.NONE)
-        ]
-        if not taken:
-            detected = ", ".join(f"{c.setup_tag} {c.direction_hint.value}" for c in inp.candidates) or "none"
-            result.verdict, result.proposal, result.reason = Verdict.HOLD, p, ReasonCode.SETUP_MISMATCH
-            result.detail = f"proposed {p.setup_tag} {p.direction.value}; detected: {detected}"
-            return result
+        if self._require_setup:
+            taken = [
+                c
+                for c in inp.candidates
+                if c.setup_tag == p.setup_tag and c.direction_hint in (p.direction, Direction.NONE)
+            ]
+            if not taken:
+                detected = (
+                    ", ".join(f"{c.setup_tag} {c.direction_hint.value}" for c in inp.candidates) or "none"
+                )
+                result.verdict, result.proposal, result.reason = Verdict.HOLD, p, ReasonCode.SETUP_MISMATCH
+                result.detail = f"proposed {p.setup_tag} {p.direction.value}; detected: {detected}"
+                return result
         entry = inp.tick.entry_price(p.direction.to_side())
         sign = 1 if p.direction is Direction.LONG else -1
         update: dict[str, Any] = {}

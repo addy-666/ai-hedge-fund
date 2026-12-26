@@ -26,7 +26,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from aifund.config.playbooks import load_card
 from aifund.domain.decision import FeatureSnapshot, FeatureValue, SetupCandidate
 from aifund.domain.market import Bar, Position
-from aifund.market.feature_registry import XA_PREFIX
+from aifund.market.feature_registry import XA_PREFIX, feature_version
 from aifund.ports.llm import LLMMessage
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
@@ -98,15 +98,29 @@ def fmt(value: FeatureValue | Decimal | float | None) -> str:
 
 def feature_table(snapshot: FeatureSnapshot) -> str:
     """One line per timeframe (and one for context): ``M15: atr14=9.67 rsi14=44.1 ...``, keys sorted.
-    Cross-asset features are left out: released v1 prompts keep exactly the inputs they were validated on
-    (``intermarket_table`` renders them for the prompts written for them)."""
+    Cross-asset and v4+ features are left out: released v1/v2 prompts keep exactly the inputs they were
+    validated on (``intermarket_table`` renders cross-asset features for the prompts written for them)."""
+    groups: dict[str, list[str]] = {}
+    for key in sorted(snapshot.features):
+        prefix, _, name = key.partition(".")
+        version = feature_version(key)
+        if prefix == XA_PREFIX or (version is not None and version >= 4):
+            continue
+        groups.setdefault(prefix, []).append(f"{name}={fmt(snapshot.features[key])}")
+    order = sorted(groups, key=lambda p: (p in ("ctx", "prop"), p))  # timeframes first, context last
+    return "\n".join(f"{p.upper()}: {' '.join(groups[p])}" for p in order)
+
+
+def full_feature_table(snapshot: FeatureSnapshot) -> str:
+    """Like ``feature_table``, but includes v4+ features (still omits ``xa.*``, rendered by
+    ``intermarket_table``). Used by open-ended exploratory prompts (``analyst_open_v1+``)."""
     groups: dict[str, list[str]] = {}
     for key in sorted(snapshot.features):
         prefix, _, name = key.partition(".")
         if prefix == XA_PREFIX:
             continue
         groups.setdefault(prefix, []).append(f"{name}={fmt(snapshot.features[key])}")
-    order = sorted(groups, key=lambda p: (p in ("ctx", "prop"), p))  # timeframes first, context last
+    order = sorted(groups, key=lambda p: (p in ("ctx", "prop"), p))
     return "\n".join(f"{p.upper()}: {' '.join(groups[p])}" for p in order)
 
 

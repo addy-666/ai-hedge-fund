@@ -96,6 +96,61 @@ dropped, then the grid's first) is chosen on all data before the window and eval
 concatenated out-of-sample R series is the result; the report also shows per-fold means and the share of
 positive folds. A grid of one point is a plain out-of-sample split.
 
+### 3.1 Robustness diagnostics (roadmap 12.2) — `stats.py`, `research/diagnostics.py`
+
+Diagnostic only (never alters gate E1, ledger trials, or holdout rules), emitted by `research.py` `baseline`,
+`basket`, and `momentum`:
+
+- **Sortino ratio** (per trade, `target = 0`): `(mean(r) - target) / sqrt(mean(min(r - target, 0)^2))` over
+  all `n` outcomes (`None` if empty or zero downside deviation).
+- **Recovery factor**: `sum(r) / max_drawdown` on the time-ordered R curve (`None` if empty or zero drawdown).
+- **Monte Carlo drawdown & ruin envelope**: shuffles the time-ordered R sample *without replacement* (preserving
+  total R while measuring sequence risk; default 2,000 seeded shuffles) and reports `dd_p50`, `dd_p95`,
+  `dd_p99`, `dd_max`, and `ruin_prob = P(max_dd >= ruin_threshold_r)` (default `10.0R`).
+- **Parameter sensitivity**: across all populated variants (`n > 0`) in the declared grid, reports
+  `positive_share`, `mean_spread` (`max - min`), `mean_std`, `median_mean`, `best_variant`, `worst_variant`,
+  and `fragile` (`True` when `n_variants >= 2`, `positive_share < 0.5`, and `median_mean <= 0`).
+
+### 3.2 Meta-labeling & candidate ranking (roadmap 12.4) — `research/meta_label.py`
+
+Pure-NumPy Model B baseline (zero new dependencies per `AGENTS.md` invariant 13; an ADR is required before
+introducing `scikit-learn` or `XGBoost`):
+
+- **Features:** automatically selects registered scale-free numeric/boolean features with
+  `available_at_entry=True` (via `strategies/dsl_detector.entry_feature`; raw prices, strings, proposal fields,
+  and unregistered keys are excluded). Missing/non-finite values impute to the training-fold median and are
+  standardized using the training-fold mean and std (zero-variance columns map to `0.0`).
+- **Heads:** unpenalized-intercept L2-regularized Logistic Regression (IRLS / Newton-Raphson) predicting
+  `P(net R > 0)` (with exact constant `0.0`/`1.0` handling for single-class folds), plus closed-form Ridge
+  Regression heads predicting `E[net R]`, `E[MAE in R]` (clamped `<= 0`), `E[MFE in R]` (clamped `>= 0`), and
+  `E[hold minutes]` (clamped `>= 0`).
+- **Purged & embargoed walk-forward (`purged_meta_walk_forward`):** for each anchored test window
+  `[test_start, test_end)`, only outcomes that entered at/after `start` and exited strictly before
+  `test_start - embargo` enter training; overlapping and embargoed trades are purged so neither labels nor
+  scaling leak across fold boundaries.
+- **Candidate ranker (`rank_candidates`) & promotion gate (`MetaGate`):** filters candidates by
+  `min_expected_net_r` and `min_win_prob`, ranks by `expected_net_r` then `p_win` (deterministic tie-break),
+  optionally deduplicates by symbol, and reports Brier score vs. base rate, retention, and whether the
+  meta-filtered OOS series beats the unranked baseline (`filtered_n >= min_oos_signals`,
+  `filtered_mean > baseline_mean`, `filtered_mean > 0`, `positive_fold_share >= min_positive_fold_share`).
+
+### 3.3 Deterministic exit upgrades (roadmap 12.5) — `research/basket/exits.py`
+
+Research-first exit overlays on top of `research/basket/harness.py` (all strictly closed-bar causal; no
+money-path edits to `risk/position_manager.py` until a policy passes real-data walk-forward validation):
+
+- **Partial TP** (`partial_tp_r`, `partial_tp_fraction`, `move_sl_to_be_after_partial`): checks SL first on
+  every bar; books the slice at `+partial_tp_r` once touched; break-even tightening activates on the *next*
+  bar so intrabar pullback ordering is never guessed.
+- **Swing-structure trail** (`swing_side`, `swing_buffer_r`): reuses `market/indicators.confirmed_swings`
+  strictly from bars `<= i - 1`; tighten-only; skips levels already crossed past bar `i`'s open (SELL adds
+  the previous bar's spread).
+- **Setup-invalidation close** (`invalidation_r`): closes at bar `i`'s open (`CloseReason.ENGINE`) when
+  closed bar `i - 1` finishes adversely beyond `invalidation_r × initial_stop_distance`.
+- **Walk-forward comparison (`evaluate_exit_policies`):** compares each candidate against `BASELINE_EXIT`
+  using anchored `walk_forward` (`research/walkforward.py`) and marks a policy `validated` only when
+  `n >= min_train_signals`, `mean > baseline_mean`, `mean > 0`, and `positive_fold_share >= 0.5`.
+
 ## 4. Trial ledger — `research/ledger.py`
 
 Append-only JSON lines under `<repo>/data/research/ledger.jsonl` (research artefact, not engine state; it is
