@@ -67,3 +67,6 @@ def test_compare_venues_validation_and_empty_outcomes() -> None:
     assert comp.results[0].cost_drag_r == 0.0
     assert comp.results[0].viable is False
     assert comp.best_venue is None
+    bad = _outcome(0, D("1.0"), sl_dist=D("0"))
+    with pytest.raises(ValueError, match="sl_distance"):
+        compare_venues([bad], XAU, [VenueProfile(name="raw", spread_points=10)])

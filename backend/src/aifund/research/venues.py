@@ -56,9 +56,16 @@ def compare_venues(
     base_spread_points: int = 0,
     seed: int = 0,
 ) -> VenueComparison:
-    """Re-price ``outcomes`` under each venue's spread, commission, and slippage schedule."""
+    """Re-price ``outcomes`` under each venue's spread, commission, and slippage schedule.
+
+    Applies spread deltas linearly post-hoc against ``sl_distance`` (does not re-simulate intrabar
+    stop/target touches under a wider spread).
+    """
     if not venues:
         raise ValueError("need at least one venue")
+    for o in outcomes:
+        if o.sl_distance <= 0:
+            raise ValueError(f"outcome sl_distance must be > 0, got {o.sl_distance}")
     results: list[VenueResult] = []
     for venue in venues:
         costs = CostModel(commission_per_lot=venue.commission_per_lot, slippage_points=venue.slippage_points)

@@ -260,7 +260,7 @@ def simulate_with_exit(
             reason, price = hit_sl
             return _blended_trade(
                 sig, t0, entry, dist, int(path.t[i]), price, reason,
-                max(worst, -1.0), best, policy, partial_filled, partial_minute, partial_price,
+                worst, best, policy, partial_filled, partial_minute, partial_price,
             )  # fmt: skip
 
         if partial_level is not None and not partial_filled and can_take_target:
@@ -276,7 +276,7 @@ def simulate_with_exit(
             reason, price = hit_tp
             return _blended_trade(
                 sig, t0, entry, dist, int(path.t[i]), price, reason,
-                max(worst, -1.0), best, policy, partial_filled, partial_minute, partial_price,
+                worst, best, policy, partial_filled, partial_minute, partial_price,
             )  # fmt: skip
 
     return harness.Skip.OPEN_AT_END

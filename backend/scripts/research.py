@@ -320,8 +320,33 @@ def main(argv: list[str]) -> int:
         print(f"  fold {f.index}: {f.test_start:%Y-%m-%d} -> {f.test_end:%Y-%m-%d}  chose {f.chosen:<12} "
               f"in-sample {f.in_sample.n} sig {f.in_sample.mean:+.3f}R | out-of-sample {len(f.out_of_sample)} sig {oos}")  # fmt: skip
     print(f"  OUT-OF-SAMPLE: {wf.summary.render()}; positive folds {wf.positive_fold_share:.0%}")
+    from decimal import Decimal
+
+    from aifund.research.meta_label import MetaConfig, purged_meta_walk_forward
+    from aifund.research.venues import VenueProfile, compare_venues
+
+    meta_wf = purged_meta_walk_forward(
+        variants["default"],
+        start=start,
+        end=holdout_start,
+        cfg=MetaConfig(folds=rc.folds, min_train_signals=rc.min_train_signals),
+    )
+    venue_profiles = [
+        VenueProfile("standard_0comm", spread_points=0, commission_per_lot=Decimal(0), slippage_points=0),
+        VenueProfile("raw_7comm", spread_points=0, commission_per_lot=Decimal(7), slippage_points=0),
+    ]
+    specs = hs.read_specs(root)
+    venue_cmp = (
+        compare_venues(wf.out_of_sample, specs[symbols[0]], venue_profiles)
+        if wf.out_of_sample and len(symbols) == 1
+        else None
+    )
+
     print(f"robustness: {oos_diag.render()}")
     print(f"sensitivity: {sens.render()}")
+    print(f"meta-label (Model B): {meta_wf.gate.render()}")
+    if venue_cmp is not None:
+        print(f"venues:\n{venue_cmp.render()}")
     print(f"throughput (default variant): {tp.render()}")
     print("gate E1 (walk-forward part):")
     for c in checks:

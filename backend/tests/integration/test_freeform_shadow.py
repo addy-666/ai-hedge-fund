@@ -30,7 +30,7 @@ from tests.integration.test_baseline_replay import (  # noqa: F401
 
 pytestmark = pytest.mark.scenario
 CFG = LLMConfig(analyst_model="m", auditor_model="m")
-WITH_FREEFORM = StrategyConfig(freeform_shadow_enabled=True)
+WITH_FREEFORM = StrategyConfig(freeform_shadow_enabled=True, freeform_include_no_setup=True)
 
 
 def open_answers(freeform_confidence: int = 82, direction: str = "LONG") -> Any:

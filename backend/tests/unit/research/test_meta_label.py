@@ -329,3 +329,23 @@ def test_rank_candidates_filters_dedupes_and_respects_max_picks() -> None:
         ("XAUUSD", "b_high"),
         ("GER40", "f_tie_hi_p"),
     ]
+
+
+def test_fit_logistic_line_search_backtracks_and_stops_safely(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aifund.research import meta_label
+
+    design = np.array([[1.0, -2.0], [1.0, -1.0], [1.0, 1.0], [1.0, 2.0]], dtype=np.float64)
+    y = np.array([0.0, 0.0, 1.0, 1.0], dtype=np.float64)
+
+    # First real step decreases loss (and with tiny l2 converges cleanly)
+    w = meta_label._fit_logistic(design, y, l2=1e-6, max_iter=30, tol=1e-9)
+    assert w[1] > 0.0
+
+    # If the objective refuses to improve for every candidate step, line search exits safely at w = 0
+    monkeypatch.setattr(
+        meta_label,
+        "_logistic_loss",
+        lambda _d, _y, w_vec, _r: 0.0 if np.all(w_vec == 0) else 1e9,
+    )
+    w_zero = meta_label._fit_logistic(design, y, l2=1.0, max_iter=5, tol=1e-9)
+    assert np.all(w_zero == 0.0)

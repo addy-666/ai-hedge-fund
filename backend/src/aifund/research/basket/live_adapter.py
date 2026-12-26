@@ -8,15 +8,24 @@ decided at the latest closed trigger bar's server-clock close time.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from aifund.domain.decision import SetupCandidate
+from aifund.domain.decision import FeatureSnapshot, SetupCandidate
 from aifund.domain.enums import Direction, Side, Timeframe
 from aifund.domain.market import Bar
 from aifund.research.basket.candles import Candles, server_minute
 from aifund.research.basket.harness import Signal
 from aifund.research.basket.strategies.base import BasketStrategy
+from aifund.research.basket.strategies.intraday_momentum import ServerClock
+from aifund.strategies.base import TfRoles
+
+
+def _bar_server_minute(moment: datetime, server_offset_minutes: int, clock: ServerClock | None) -> int:
+    if clock is None:
+        return server_minute(moment, server_offset_minutes)
+    utc = moment.astimezone(UTC) if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+    return clock.minute(utc.date(), utc.strftime("%H:%M"), "UTC")
 
 
 def bars_to_candles(
@@ -26,8 +35,14 @@ def bars_to_candles(
     point: float,
     as_of: datetime,
     server_offset_minutes: int,
+    clock: ServerClock | None = None,
 ) -> Candles:
-    """Convert closed ``Bar`` objects into server-time ``Candles``; rejects unclosed bars."""
+    """Convert closed ``Bar`` objects into server-time ``Candles``; rejects unclosed bars.
+
+    Passes ``tick_volume`` as ``Candles.volume`` so volume-gated strategies (e.g. ``AftershockReload``)
+    behave identically to research. When ``clock`` is provided, each bar is mapped through its own
+    DST-aware server offset rather than a single fixed ``server_offset_minutes``.
+    """
     span = timedelta(minutes=tf.minutes)
     times: list[int] = []
     opens: list[float] = []
@@ -35,16 +50,18 @@ def bars_to_candles(
     lows: list[float] = []
     closes: list[float] = []
     spreads: list[float] = []
+    volumes: list[float] = []
     for b in bars:
         if b.time + span > as_of:
             raise ValueError(f"{tf}: unclosed bar {b.time} closes after {as_of}")
-        times.append(server_minute(b.time, server_offset_minutes))
+        times.append(_bar_server_minute(b.time, server_offset_minutes, clock))
         opens.append(float(b.open))
         highs.append(float(b.high))
         lows.append(float(b.low))
         closes.append(float(b.close))
         spreads.append(float(b.spread_points) * point)
-    return Candles.of(tf, times, opens, highs, lows, closes, spreads)
+        volumes.append(float(b.tick_volume))
+    return Candles.of(tf, times, opens, highs, lows, closes, spreads, volumes)
 
 
 def _to_candidate(strategy: BasketStrategy, sig: Signal, last_close: Decimal) -> SetupCandidate:
@@ -85,6 +102,7 @@ def evaluate_closed_bar_strategy(
     as_of: datetime,
     server_offset_minutes: int,
     symbol: str,
+    clock: ServerClock | None = None,
 ) -> list[SetupCandidate]:
     """Run a ``BasketStrategy`` on closed bars and emit candidates decided at the latest trigger close."""
     if trigger_tf not in bars_by_tf or not bars_by_tf[trigger_tf]:
@@ -93,12 +111,54 @@ def evaluate_closed_bar_strategy(
         return []
     data = {
         tf: bars_to_candles(
-            bars_by_tf[tf], tf, point=point, as_of=as_of, server_offset_minutes=server_offset_minutes
+            bars_by_tf[tf],
+            tf,
+            point=point,
+            as_of=as_of,
+            server_offset_minutes=server_offset_minutes,
+            clock=clock,
         )
         for tf in strategy.needs
     }
     trig_bars = bars_by_tf[trigger_tf]
     last_bar = trig_bars[-1]
-    expected_close = server_minute(last_bar.time, server_offset_minutes) + trigger_tf.minutes
+    expected_close = _bar_server_minute(last_bar.time, server_offset_minutes, clock) + trigger_tf.minutes
     sigs = strategy.signals(data, point, symbol=symbol)
     return [_to_candidate(strategy, s, last_bar.close) for s in sigs if s.decided_at == expected_close]
+
+
+class ClosedBarStrategyDetector:
+    """Adapt a ``BasketStrategy`` to the engine's ``SetupDetector`` protocol via ``live_adapter``."""
+
+    def __init__(
+        self,
+        strategy: BasketStrategy,
+        roles: TfRoles,
+        *,
+        point: float,
+        server_offset_minutes: int = 0,
+        clock: ServerClock | None = None,
+    ) -> None:
+        self.id = f"{strategy.name}@{strategy.version}"
+        self.roles = roles
+        self._strategy = strategy
+        self._point = point
+        self._offset = server_offset_minutes
+        self._clock = clock
+
+    def detect(self, snapshot: FeatureSnapshot) -> list[SetupCandidate]:
+        return []
+
+    def detect_bars(
+        self, bars_by_tf: Mapping[Timeframe, Sequence[Bar]], *, as_of: datetime, symbol: str
+    ) -> list[SetupCandidate]:
+        return evaluate_closed_bar_strategy(
+            self._strategy,
+            bars_by_tf,
+            trigger_tf=self.roles.trigger,
+            point=self._point,
+            as_of=as_of,
+            server_offset_minutes=self._offset,
+            symbol=symbol,
+            clock=self._clock,
+        )

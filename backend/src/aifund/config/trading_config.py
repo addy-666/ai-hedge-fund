@@ -93,9 +93,11 @@ class StrategyConfig(_Strict):
     # analyst_prompt_version, which needs its own G-LLM sign-off. Idle while the analyst is off.
     challenger_prompt_version: int | None = Field(default=None, ge=1)
     # roadmap 13.8: open-ended exploratory analyst (analyst_open_v<n>.j2, require_setup=False) in
-    # SHADOW_FREEFORM only across both candidate and NO_SETUP bars. Never sends orders.
+    # SHADOW_FREEFORM only. Never sends orders. Set freeform_include_no_setup=true to also call it on
+    # NO_SETUP bars (otherwise it runs only beside candidate bars to bound LLM spend).
     freeform_shadow_enabled: bool = False
     freeform_prompt_version: int = Field(default=1, ge=1)
+    freeform_include_no_setup: bool = False
 
     @model_validator(mode="after")
     def _orders_need_the_analyst(self) -> StrategyConfig:
@@ -598,6 +600,17 @@ class CrossAssetConfig(_Strict):
     references: list[ReferenceConfig] = Field(default_factory=list)
 
 
+class ProtectionConfig(_Strict):
+    """Runtime toggles wiring Phase 12/13 risk-reduction and ops modules (all cap-only; never upsize)."""
+
+    decay_enabled: bool = False  # 12.6 CUSUM / Page-Hinkley / slippage-drift hibernation ladder
+    crisis_brake_enabled: bool = False  # 13.4 multi-factor crisis heat brake
+    allocator_enabled: bool = False  # 13.5 correlation-aware risk parity + Bayesian regime tilt
+    macro_officer_enabled: bool = False  # 13.6 prompt-injection-hardened Macro Risk Officer (needs LLM key)
+    incubation_enabled: bool = False  # 13.3 E1 -> SHADOW_E2 forward confirmation registry
+    copilot_enabled: bool = True  # 13.7 read-only secret-redacted briefings and Q&A
+
+
 class TradingConfig(_Strict):
     engine: EngineConfig
     strategy: StrategyConfig = StrategyConfig()
@@ -612,6 +625,7 @@ class TradingConfig(_Strict):
     alerts: AlertsConfig = AlertsConfig()
     research: ResearchConfig = ResearchConfig()
     cross_asset: CrossAssetConfig = CrossAssetConfig()
+    protection: ProtectionConfig = ProtectionConfig()
 
     @model_validator(mode="after")
     def _cross_checks(self) -> Self:

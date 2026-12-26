@@ -92,3 +92,20 @@ def test_allocate_risk_factors_composes_parity_tilt_health_and_crisis() -> None:
     assert allocate_risk_factors({}, {}).factors == {}
     res_def = allocate_risk_factors({"a": d_a}, {"a": [0.3] * 10})
     assert D("0.0") < res_def.factors["a"] <= D("1.0")
+
+
+def test_allocator_handles_non_finite_inputs() -> None:
+    nan = float("nan")
+    inf = float("inf")
+    d_a = _daily([0.5, nan, -0.3, 0.4, inf])
+    d_b = _daily([nan, 0.2, 0.1, -0.4, 0.3])
+    res = allocate_risk_factors(
+        {"a": d_a, "b": d_b},
+        {"a": [0.2, nan, inf], "b": [nan]},
+        health_factors={"a": D("NaN"), "b": D("Infinity")},
+        crisis_heat_scale=D("NaN"),
+    )
+    assert res.factors["a"] == D("0.0000")
+    assert res.factors["b"] == D("0.0000")
+    assert all(w.is_finite() for w in res.parity_weights.values())
+    assert all(t.is_finite() for t in res.regime_tilts.values())

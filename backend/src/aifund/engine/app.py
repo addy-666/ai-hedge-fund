@@ -22,6 +22,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import structlog
@@ -30,14 +31,17 @@ from sqlalchemy.orm import Session, sessionmaker
 from aifund.agents.analyst import Analyst
 from aifund.agents.auditor import Auditor
 from aifund.agents.committee import Committee
+from aifund.agents.macro_officer import MacroRiskOfficer
 from aifund.agents.reviewer import Reviewer
 from aifund.config.evidence import EvidenceError, EvidenceRecord, GLlmSignoff
 from aifund.config.trading_config import TradingConfig
 from aifund.domain.enums import EngineState, IntentStatus
 from aifund.engine.commands import CommandPoller, Hooks
+from aifund.engine.copilot import DailyBriefing, OpsTelemetry, answer_ops_question, build_daily_briefing
 from aifund.engine.detectors import Factory
 from aifund.engine.equity import EquitySnapshotter, EquityTracker
 from aifund.engine.guardian import GuardianFiles, GuardianWatch
+from aifund.engine.incubation import IncubationRecord, IncubationStore, evaluate_e2, record_shadow_outcome
 from aifund.engine.kill_switch import Flattener
 from aifund.engine.learning import Learning
 from aifund.engine.news_feed import CalendarFile
@@ -87,6 +91,8 @@ class Options:
     committee: Committee | None = None  # the Phase 8 committee in shadow (committee.mode)
     challenger: Analyst | None = None  # the challenger prompt in shadow (strategy.challenger_prompt_version)
     freeform: Analyst | None = None  # open-ended shadow explorer (strategy.freeform_shadow_enabled, 13.8)
+    macro_officer: MacroRiskOfficer | None = None  # roadmap 13.6 non-directional macro risk officer
+    incubation_path: Path | None = None  # roadmap 13.3 SHADOW_E2 registry JSON
     learners: tuple[Reviewer | None, Auditor | None] = (None, None)  # the learning loop's LLM agents
     vault_exporter: ReviewExporter | None = None  # weekly review notes for the TRADING BRAIN vault
     guardian: GuardianFiles | None = None
@@ -125,6 +131,7 @@ class Engine:
             cfg.position_management, cfg.risk.stops, magic=magic, account=opts.account_login
         )
         self.tracker = EquityTracker.for_engine(cfg.engine)
+        self.incubation = IncubationStore(opts.incubation_path) if opts.incubation_path is not None else None
         self.pipeline_error: str | None = None
         self.pipeline: DecisionPipeline | None = None
         try:
@@ -144,6 +151,7 @@ class Engine:
                 committee=opts.committee,
                 challenger=opts.challenger,
                 freeform=opts.freeform,
+                macro_officer=opts.macro_officer,
                 evidence=opts.evidence,
                 g_llm=opts.g_llm,
                 news=opts.calendar.current if opts.calendar is not None else None,
@@ -418,6 +426,71 @@ class Engine:
             LoopSpec("daily_summary", 60.0, self.daily.run_once, runs_in=ALL_STATES),
             LoopSpec("healthchecks", 60.0, self._healthchecks, runs_in=ALL_STATES),
         ]
+
+    # ------------------------------------------------------------------ incubation (13.3) & copilot (13.7)
+
+    def incubation_records(self) -> tuple[IncubationRecord, ...]:
+        if self.incubation is None:
+            return ()
+        return tuple(self.incubation.load().values())
+
+    async def record_incubation_outcome(self, strategy_id: str, r_net: float) -> IncubationRecord | None:
+        if self.incubation is None:
+            return None
+        records = await asyncio.to_thread(self.incubation.load)
+        rec = records.get(strategy_id)
+        if rec is None:
+            return None
+        updated = record_shadow_outcome(rec, r_net)
+        ev = evaluate_e2(updated)
+        records[strategy_id] = ev.record
+        await asyncio.to_thread(self.incubation.save, records)
+        if ev.notify_operator:
+            await self.notifier.notify(Severity.INFO, f"Incubation update: {strategy_id}", ev.detail)
+        return ev.record
+
+    def ops_telemetry(self, *, llm_spent_usd: Decimal = Decimal(0)) -> OpsTelemetry:
+        now = self.clock.now()
+        refs = self.tracker.refs
+        last = getattr(self.tracker, "_last", None)
+        equity = last if isinstance(last, Decimal) else (refs.peak_equity if refs is not None else Decimal(0))
+        day_pnl = (equity - refs.day_start_equity) if refs is not None else Decimal(0)
+        dd_pct = (
+            (refs.peak_equity - equity) / refs.peak_equity * Decimal(100)
+            if refs is not None and refs.peak_equity > 0 and equity < refs.peak_equity
+            else Decimal(0)
+        )
+        crisis = self.pipeline.last_crisis if self.pipeline is not None else None
+        decays = tuple(self.pipeline.decay_states.values()) if self.pipeline is not None else ()
+        warnings: list[str] = []
+        if (
+            self.pipeline is not None
+            and self.pipeline.last_macro is not None
+            and self.pipeline.last_macro.failed_closed
+        ):
+            warnings.append(self.pipeline.last_macro.directive.reason)
+        return OpsTelemetry(
+            as_of=now,
+            engine_state=self.state.state.value,
+            mode=self.cfg.engine.mode.value,
+            equity=equity,
+            day_pnl=day_pnl,
+            drawdown_pct=dd_pct,
+            crisis_scale=crisis.heat_scale if crisis is not None else Decimal("1"),
+            crisis_reasons=crisis.reasons if crisis is not None else (),
+            decay_states=decays,
+            incubations=self.incubation_records(),
+            llm_spent_usd=llm_spent_usd,
+            llm_budget_usd=self.cfg.llm.daily_budget_usd,
+            evidence_bypass_on=self.cfg.engine.bypass_evidence_gates,
+            warnings=tuple(warnings),
+        )
+
+    def daily_briefing(self, *, llm_spent_usd: Decimal = Decimal(0)) -> DailyBriefing:
+        return build_daily_briefing(self.ops_telemetry(llm_spent_usd=llm_spent_usd))
+
+    def answer_ops(self, question: str, *, llm_spent_usd: Decimal = Decimal(0)) -> str:
+        return answer_ops_question(question, self.ops_telemetry(llm_spent_usd=llm_spent_usd))
 
     # ------------------------------------------------------------------ running
 

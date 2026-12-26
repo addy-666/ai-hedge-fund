@@ -227,3 +227,25 @@ async def test_rule_risk_factor_shrinks_the_position() -> None:
     out = await manager().evaluate(request(decision=DECISION.model_copy(update={"risk_factor": D("0.5")})))
     assert out.intent is not None
     assert out.intent.volume == D("0.02")  # $25 / 1193 = 0.021 -> 0.02
+
+
+async def test_risk_scale_clamps_and_fails_closed() -> None:
+    half = await manager().evaluate(request(risk_scale=D("0.5")))
+    assert half.intent is not None
+    assert half.intent.volume == D("0.02")
+    assert half.worksheet["risk_scale"] == "0.5"
+
+    clamped = await manager().evaluate(request(risk_scale=D("2.0")))
+    base = await manager().evaluate(request())
+    assert clamped.intent is not None
+    assert base.intent is not None
+    assert clamped.intent.volume == base.intent.volume
+    assert "risk_scale" not in clamped.worksheet
+
+    zeroed = await manager().evaluate(request(risk_scale=D("0")))
+    assert zeroed.intent is None
+    assert zeroed.worksheet["risk_scale"] == "0"
+
+    nan_scaled = await manager().evaluate(request(risk_scale=D("NaN")))
+    assert nan_scaled.intent is None
+    assert nan_scaled.worksheet["risk_scale"] == "0"

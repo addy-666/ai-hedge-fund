@@ -31,8 +31,9 @@ strategy:
   challenger_prompt_version: 2  # roadmap 10.4: analyst_v2 (+ INTERMARKET) decides beside v1 in SHADOW only;
                                 #   Analytics > Challenger compares them on the same bars net of LLM cost.
                                 #   ~1 extra LLM call per candidate bar. null = off
-  freeform_shadow_enabled: false  # roadmap 13.8: open-ended analyst_open_v1 (require_setup=False) across
-  freeform_prompt_version: 1      #   both candidate and NO_SETUP bars in SHADOW_FREEFORM only; never orders.
+  freeform_shadow_enabled: false  # roadmap 13.8: open-ended analyst_open_v1 (require_setup=False) in
+  freeform_prompt_version: 1      #   SHADOW_FREEFORM only; never orders.
+  freeform_include_no_setup: false  # true = also call freeform LLM on NO_SETUP bars (higher spend)
 
 committee:                      # Phase 8 (docs/03 §8): specialists per setup family + a risk critic
   mode: "off"                   # "shadow": on every bar with a candidate, record what the committee would

@@ -211,6 +211,7 @@ def test_read_contracts_on_a_seeded_database(
         "analyst_v2.j2",
         "auditor_v1.j2",
         "critic_v1.j2",
+        "macro_officer_v1.j2",
         "researcher_v1.j2",
         "researcher_v2.j2",
         "researcher_v3.j2",

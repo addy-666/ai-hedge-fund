@@ -17,13 +17,19 @@ from aifund.engine.decay import StrategyDecayState
 from aifund.engine.incubation import IncubationRecord
 
 _SECRET_RE = re.compile(
-    r"(\bsk-[A-Za-z0-9_-]{6,}|\b(?:api_?key|token|password|secret)\s*[=:]\s*\S+)",
+    r"(?:"
+    r"\b(?:sk-|ghp_|github_pat_|xoxb-|xoxp_|AIza|AKIA)[A-Za-z0-9_-]{6,}"
+    r"|\bAuthorization\s*:\s*\S+(?:\s+\S+)?"
+    r"|\bBearer\s+[A-Za-z0-9._\-+/=]+"
+    r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
+    r"|\b(?:api_?key|token|password|secret)\s*[=:]\s*\S+"
+    r")",
     re.IGNORECASE,
 )
 
 
 def redact_secrets(text: str) -> str:
-    """Mask obvious API keys, bearer tokens, and key=value secrets before surfacing telemetry."""
+    """Mask API keys, bearer/auth headers, URL credentials, token prefixes, and key=value secrets."""
     return _SECRET_RE.sub("[REDACTED]", text)
 
 

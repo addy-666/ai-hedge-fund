@@ -400,6 +400,12 @@ def _reg_matrix(dim: int, l2: float) -> FloatArray:
     return reg_mat
 
 
+def _logistic_loss(design: FloatArray, y: FloatArray, w: FloatArray, reg_mat: FloatArray) -> float:
+    z = np.clip(design @ w, -_LOGIT_CLIP, _LOGIT_CLIP)
+    nll = float(np.sum(np.logaddexp(0.0, z) - y * z))
+    return nll + 0.5 * float(w @ (reg_mat @ w))
+
+
 def _fit_logistic(design: FloatArray, y: FloatArray, *, l2: float, max_iter: int, tol: float) -> FloatArray:
     reg_mat = _reg_matrix(design.shape[1], l2)
     w = np.zeros(design.shape[1], dtype=np.float64)
@@ -409,8 +415,21 @@ def _fit_logistic(design: FloatArray, y: FloatArray, *, l2: float, max_iter: int
         weights = np.maximum(p * (1.0 - p), _MIN_HESSIAN_WEIGHT)
         hessian = (design.T * weights) @ design + reg_mat
         step = np.linalg.solve(hessian, grad)
-        w = w - step
-        if float(np.max(np.abs(step))) < tol:
+        base_loss = _logistic_loss(design, y, w, reg_mat)
+        slope = float(grad @ step)
+        alpha = 1.0
+        w_next: FloatArray | None = None
+        while alpha > 1e-6:
+            cand = w - alpha * step
+            if _logistic_loss(design, y, cand, reg_mat) <= base_loss - 1e-4 * alpha * slope:
+                w_next = cand
+                break
+            alpha *= 0.5
+        if w_next is None:
+            break
+        delta = alpha * step
+        w = w_next
+        if float(np.max(np.abs(delta))) < tol:
             break
     return w
 

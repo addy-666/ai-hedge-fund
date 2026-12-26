@@ -352,3 +352,14 @@ def test_evaluate_exit_policies_walk_forward_promotes_winner_and_flags_loser() -
     assert by_name["tight_inv"].validated is False
     assert comp.promoted == ("partial_be",)
     assert "partial_be" in comp.render()
+
+
+def test_gap_through_stop_preserves_true_mae_below_minus_one_r() -> None:
+    from aifund.research.basket.exits import ExitTrade
+
+    path = _bars([(100.0, 100.5, 99.5, 100.0), (96.0, 96.5, 95.0, 95.5)])
+    sig = harness.Signal(decided_at=0, side=Side.BUY, setup_tag="gap", stop_distance=2.0, take_profit_r=3.0)
+    out = simulate_with_exit(sig, path, BASELINE_EXIT)
+    assert isinstance(out, ExitTrade)
+    assert out.trade.r < -1.0
+    assert out.trade.mae_r < -1.0

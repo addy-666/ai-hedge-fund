@@ -138,3 +138,43 @@ def test_evaluate_closed_bar_strategy_matches_latest_bar_only() -> None:
         )
         == []
     )
+
+
+def test_bars_to_candles_forwards_tick_volume_and_uses_dst_clock() -> None:
+    from aifund.domain.market import Bar
+    from aifund.research.basket.strategies.intraday_momentum import ServerClock
+
+    winter = Bar(
+        symbol="XAUUSD",
+        timeframe=Timeframe.H1,
+        time=datetime(2026, 3, 7, 12, 0, tzinfo=UTC),
+        open=D("100"),
+        high=D("102"),
+        low=D("99"),
+        close=D("101"),
+        tick_volume=1234,
+        spread_points=10,
+    )
+    summer = Bar(
+        symbol="XAUUSD",
+        timeframe=Timeframe.H1,
+        time=datetime(2026, 3, 9, 12, 0, tzinfo=UTC),
+        open=D("101"),
+        high=D("103"),
+        low=D("100"),
+        close=D("102"),
+        tick_volume=5678,
+        spread_points=12,
+    )
+    clock = ServerClock("America/New_York", 7)
+    candles = bars_to_candles(
+        [winter, summer],
+        Timeframe.H1,
+        point=0.01,
+        as_of=datetime(2026, 3, 10, 0, 0, tzinfo=UTC),
+        server_offset_minutes=0,
+        clock=clock,
+    )
+    assert candles.volume is not None
+    assert list(candles.volume) == [1234.0, 5678.0]
+    assert (int(candles.t[1]) - int(candles.t[0])) / 60.0 == 49.0  # 48h UTC + 1h US spring-forward

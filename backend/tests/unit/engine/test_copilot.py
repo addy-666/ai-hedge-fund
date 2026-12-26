@@ -45,11 +45,24 @@ def _sample_telemetry(*, bypass: bool = True, warnings: tuple[str, ...] = ()) ->
 
 
 def test_redact_secrets_masks_api_keys_and_tokens() -> None:
-    text = "HTTP 401 with sk-abc123XYZ_999 and api_key=mysecret123 token=tok_99"
+    text = (
+        "HTTP 401 sk-abc123XYZ_999 api_key=mysecret123 token=tok_99 "
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9 https://alice:s3cr3t@example.com/hook "
+        "ghp_1234567890abcdef xoxb-999999999 AIzaSyD123456789 AKIAIOSFODNN7EXAMPLE"
+    )
     cleaned = redact_secrets(text)
-    assert "sk-abc123XYZ_999" not in cleaned
-    assert "mysecret123" not in cleaned
-    assert "tok_99" not in cleaned
+    for leaked in (
+        "sk-abc123XYZ_999",
+        "mysecret123",
+        "tok_99",
+        "eyJhbGciOiJIUzI1NiJ9",
+        "alice:s3cr3t",
+        "ghp_1234567890abcdef",
+        "xoxb-999999999",
+        "AIzaSyD123456789",
+        "AKIAIOSFODNN7EXAMPLE",
+    ):
+        assert leaked not in cleaned
     assert "[REDACTED]" in cleaned
 
 

@@ -8,6 +8,7 @@ and never upsizes beyond configured risk caps.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -52,15 +53,22 @@ def _q4(value: Decimal) -> Decimal:
     return value.quantize(Q4, rounding=ROUND_DOWN)
 
 
+def _finite_unit(value: Decimal) -> Decimal:
+    if not value.is_finite():
+        return ZERO
+    return min(ONE, max(ZERO, value))
+
+
 def _pair_corr(a: Mapping[date, float], b: Mapping[date, float]) -> float:
-    common = sorted(a.keys() & b.keys())
+    common = [d for d in sorted(a.keys() & b.keys()) if math.isfinite(a[d]) and math.isfinite(b[d])]
     if len(common) < 2:
         return 0.0
     x = np.array([a[d] for d in common], dtype=np.float64)
     y = np.array([b[d] for d in common], dtype=np.float64)
     if float(np.std(x)) == 0.0 or float(np.std(y)) == 0.0:
         return 0.0
-    return float(np.corrcoef(x, y)[0, 1])
+    corr = float(np.corrcoef(x, y)[0, 1])
+    return corr if math.isfinite(corr) else 0.0
 
 
 def risk_parity_weights(
@@ -77,7 +85,7 @@ def risk_parity_weights(
 
     raw_vols: list[float] = []
     for sid in ids:
-        vals = list(daily_r_by_id[sid].values())
+        vals = [v for v in daily_r_by_id[sid].values() if math.isfinite(v)]
         std = float(np.std(np.array(vals, dtype=np.float64))) if len(vals) >= 2 else 0.0
         raw_vols.append(std)
     pos_vols = [v for v in raw_vols if v > 0.0]
@@ -110,7 +118,7 @@ def bayesian_regime_tilts(
     min_f = float(cfg.min_factor)
     max_f = float(cfg.max_factor)
     for sid in sorted(regime_r_by_id):
-        vals = regime_r_by_id[sid]
+        vals = [v for v in regime_r_by_id[sid] if math.isfinite(v)]
         post_mean = (cfg.prior_strength * cfg.prior_mean_r + sum(vals)) / (cfg.prior_strength + len(vals))
         raw = 0.5 + cfg.tilt_slope * post_mean
         clamped = min(max_f, max(min_f, raw))
@@ -129,11 +137,10 @@ def allocate_risk_factors(
     """Compose parity weights, Bayesian regime tilts, decay health, and crisis brake (all <= 1.0)."""
     parity = risk_parity_weights(daily_r_by_id, shrinkage=cfg.shrinkage)
     tilts = bayesian_regime_tilts(regime_r_by_id, cfg=cfg)
-    crisis = min(Decimal("1"), max(Decimal("0"), crisis_heat_scale))
+    crisis = _finite_unit(crisis_heat_scale)
     factors: dict[str, Decimal] = {}
     for sid, w in parity.items():
         tilt = tilts.get(sid, cfg.min_factor)
-        health = health_factors.get(sid, ONE) if health_factors is not None else ONE
-        health = min(Decimal("1"), max(Decimal("0"), health))
+        health = _finite_unit(health_factors.get(sid, ONE)) if health_factors is not None else ONE
         factors[sid] = _q4(min(cfg.max_factor, max(ZERO, w * tilt * health * crisis)))
     return AllocationResult(parity_weights=parity, regime_tilts=tilts, factors=factors)
