@@ -15,6 +15,7 @@ import re
 from decimal import Decimal
 from typing import Any
 
+import yaml
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
@@ -27,6 +28,8 @@ from aifund.api.schemas import (
     ConfigIn,
     ConfigOut,
     ConfigSaved,
+    ConfigTogglesIn,
+    ConfigTogglesOut,
     ConfigVersionOut,
     FieldError,
 )
@@ -211,11 +214,30 @@ def _cap_raised(old: StrategyDailyCap | None, new: StrategyDailyCap | None) -> b
     return any(new.cap(f, r.value) > old.cap(f, r.value) for f in families for r in Regime)
 
 
-@router.put("/config", response_model=ConfigSaved, responses={422: {"model": list[FieldError]}})
-def put_config(body: ConfigIn, request: Request, session: Mutating) -> ConfigSaved | JSONResponse:
+_TOGGLE_PATHS: dict[str, tuple[str, str]] = {
+    "bypass_evidence_gates": ("engine", "bypass_evidence_gates"),
+    "freeform_shadow_enabled": ("strategy", "freeform_shadow_enabled"),
+    "freeform_include_no_setup": ("strategy", "freeform_include_no_setup"),
+    "decay_enabled": ("protection", "decay_enabled"),
+    "crisis_brake_enabled": ("protection", "crisis_brake_enabled"),
+    "allocator_enabled": ("protection", "allocator_enabled"),
+    "macro_officer_enabled": ("protection", "macro_officer_enabled"),
+    "incubation_enabled": ("protection", "incubation_enabled"),
+    "copilot_enabled": ("protection", "copilot_enabled"),
+}
+
+
+def _save_config_text(
+    yaml_text: str,
+    comment: str | None,
+    request: Request,
+    session: Mutating,
+    *,
+    audit_action: str = "CONFIG_PUT",
+) -> ConfigSaved | JSONResponse:
     source = ctx.state(request).config
     try:
-        new = parse_trading_config(body.yaml, source="config")
+        new = parse_trading_config(yaml_text, source="config")
     except ConfigError as exc:
         errors = [e.model_dump() for e in field_errors(str(exc))]
         return JSONResponse(status_code=422, content=errors)
@@ -227,15 +249,15 @@ def put_config(body: ConfigIn, request: Request, session: Mutating) -> ConfigSav
         target = source.path
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".yaml.tmp")
-        tmp.write_text(body.yaml, encoding="utf-8")
+        tmp.write_text(yaml_text, encoding="utf-8")
         os.replace(tmp, target)
     with ctx.tx(request) as s:
         version = ConfigVersionRepository(s, ctx.clock(request)).record(
-            new, created_by="api", comment=body.comment
+            new, created_by="api", comment=comment
         )
         AuditLogRepository(s, ctx.clock(request)).record(
             actor="operator",
-            action="CONFIG_PUT",
+            action=audit_action,
             before={"sha256": old.sha256},
             after={"sha256": new.sha256},
             ip=client_ip(request),
@@ -243,3 +265,45 @@ def put_config(body: ConfigIn, request: Request, session: Mutating) -> ConfigSav
         version_id = version.id
     command_id = enqueue(request, CommandType.RELOAD_CONFIG, None) if changed else None
     return ConfigSaved(version_id=version_id, changed=changed, command_id=command_id)
+
+
+@router.put("/config", response_model=ConfigSaved, responses={422: {"model": list[FieldError]}})
+def put_config(body: ConfigIn, request: Request, session: Mutating) -> ConfigSaved | JSONResponse:
+    return _save_config_text(body.yaml, body.comment, request, session, audit_action="CONFIG_PUT")
+
+
+@router.get("/config/toggles")
+def get_config_toggles(request: Request, _s: Authenticated) -> ConfigTogglesOut:
+    cfg = ctx.state(request).config.current().config
+    return ConfigTogglesOut(
+        bypass_evidence_gates=cfg.engine.bypass_evidence_gates,
+        freeform_shadow_enabled=cfg.strategy.freeform_shadow_enabled,
+        freeform_include_no_setup=cfg.strategy.freeform_include_no_setup,
+        decay_enabled=cfg.protection.decay_enabled,
+        crisis_brake_enabled=cfg.protection.crisis_brake_enabled,
+        allocator_enabled=cfg.protection.allocator_enabled,
+        macro_officer_enabled=cfg.protection.macro_officer_enabled,
+        incubation_enabled=cfg.protection.incubation_enabled,
+        copilot_enabled=cfg.protection.copilot_enabled,
+    )
+
+
+@router.put("/config/toggles", response_model=ConfigSaved, responses={422: {"model": list[FieldError]}})
+def put_config_toggles(
+    body: ConfigTogglesIn, request: Request, session: Mutating
+) -> ConfigSaved | JSONResponse:
+    loaded = ctx.state(request).config.current()
+    raw = yaml.safe_load(loaded.yaml_text)
+    if not isinstance(raw, dict):
+        return JSONResponse(status_code=422, content=[{"field": "(file)", "message": "config is not a map"}])
+    updates = body.model_dump(exclude={"comment"}, exclude_none=True)
+    for field_name, value in updates.items():
+        section, key = _TOGGLE_PATHS[field_name]
+        sec = raw.get(section)
+        if not isinstance(sec, dict):
+            sec = {}
+            raw[section] = sec
+        sec[key] = value
+    dumped = yaml.safe_dump(raw, sort_keys=False)
+    comment = body.comment or f"dashboard toggles: {', '.join(sorted(updates)) or 'none'}"
+    return _save_config_text(dumped, comment, request, session, audit_action="CONFIG_TOGGLES_PUT")

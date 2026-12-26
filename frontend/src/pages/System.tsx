@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useLogs, useSystem } from "../api/queries";
 import { EngineControls } from "../components/EngineControls";
+import { CopilotCard } from "../components/CopilotCard";
 import { CrossAssetCard } from "../components/CrossAsset";
 import { RolloutCard } from "../components/Rollout";
 import { Card, Loading, Select, Table, Td } from "../components/ui";
@@ -44,6 +45,7 @@ export function System() {
         </Card>
       </div>
       <RolloutCard />
+      <CopilotCard />
       <CrossAssetCard />
       <Card title="Engine log (tail)" actions={<Select label="level" value={level} onChange={setLevel} options={["error", "warning", "info"]} />}>
         <div className="max-h-96 overflow-auto rounded-sm border border-zinc-800 bg-zinc-950/80 p-2 font-mono text-xs leading-5">

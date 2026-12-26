@@ -1173,6 +1173,178 @@
         "title": "ConfigSaved",
         "type": "object"
       },
+      "ConfigTogglesIn": {
+        "description": "Partial update of dashboard toggle flags (omitted fields stay unchanged).",
+        "properties": {
+          "allocator_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocator Enabled"
+          },
+          "bypass_evidence_gates": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bypass Evidence Gates"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "copilot_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copilot Enabled"
+          },
+          "crisis_brake_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crisis Brake Enabled"
+          },
+          "decay_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decay Enabled"
+          },
+          "freeform_include_no_setup": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freeform Include No Setup"
+          },
+          "freeform_shadow_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freeform Shadow Enabled"
+          },
+          "incubation_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incubation Enabled"
+          },
+          "macro_officer_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macro Officer Enabled"
+          }
+        },
+        "title": "ConfigTogglesIn",
+        "type": "object"
+      },
+      "ConfigTogglesOut": {
+        "description": "Point-and-click boolean switches for Phase 12/13 config flags.",
+        "properties": {
+          "allocator_enabled": {
+            "title": "Allocator Enabled",
+            "type": "boolean"
+          },
+          "bypass_evidence_gates": {
+            "title": "Bypass Evidence Gates",
+            "type": "boolean"
+          },
+          "copilot_enabled": {
+            "title": "Copilot Enabled",
+            "type": "boolean"
+          },
+          "crisis_brake_enabled": {
+            "title": "Crisis Brake Enabled",
+            "type": "boolean"
+          },
+          "decay_enabled": {
+            "title": "Decay Enabled",
+            "type": "boolean"
+          },
+          "freeform_include_no_setup": {
+            "title": "Freeform Include No Setup",
+            "type": "boolean"
+          },
+          "freeform_shadow_enabled": {
+            "title": "Freeform Shadow Enabled",
+            "type": "boolean"
+          },
+          "incubation_enabled": {
+            "title": "Incubation Enabled",
+            "type": "boolean"
+          },
+          "macro_officer_enabled": {
+            "title": "Macro Officer Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bypass_evidence_gates",
+          "freeform_shadow_enabled",
+          "freeform_include_no_setup",
+          "decay_enabled",
+          "crisis_brake_enabled",
+          "allocator_enabled",
+          "macro_officer_enabled",
+          "incubation_enabled",
+          "copilot_enabled"
+        ],
+        "title": "ConfigTogglesOut",
+        "type": "object"
+      },
       "ConfigVersionOut": {
         "properties": {
           "comment": {
@@ -1212,6 +1384,49 @@
           "created_at"
         ],
         "title": "ConfigVersionOut",
+        "type": "object"
+      },
+      "CopilotOut": {
+        "description": "Read-only, secret-redacted Ops Co-Pilot briefing and optional Q&A answer.",
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Metrics",
+            "type": "object"
+          }
+        },
+        "required": [
+          "enabled",
+          "headline",
+          "markdown",
+          "metrics"
+        ],
+        "title": "CopilotOut",
         "type": "object"
       },
       "Costs": {
@@ -5270,6 +5485,70 @@
         ]
       }
     },
+    "/api/config/toggles": {
+      "get": {
+        "operationId": "get_config_toggles_api_config_toggles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigTogglesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Config Toggles",
+        "tags": [
+          "commands"
+        ]
+      },
+      "put": {
+        "operationId": "put_config_toggles_api_config_toggles_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigTogglesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FieldError"
+                  },
+                  "title": "Response 422 Put Config Toggles Api Config Toggles Put",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Put Config Toggles",
+        "tags": [
+          "commands"
+        ]
+      }
+    },
     "/api/config/versions": {
       "get": {
         "operationId": "config_versions_api_config_versions_get",
@@ -5292,6 +5571,56 @@
         "summary": "Config Versions",
         "tags": [
           "commands"
+        ]
+      }
+    },
+    "/api/copilot": {
+      "get": {
+        "operationId": "copilot_api_copilot_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopilotOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Copilot",
+        "tags": [
+          "copilot"
         ]
       }
     },

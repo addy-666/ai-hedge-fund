@@ -340,6 +340,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/config/toggles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Config Toggles */
+        get: operations["get_config_toggles_api_config_toggles_get"];
+        /** Put Config Toggles */
+        put: operations["put_config_toggles_api_config_toggles_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/config/versions": {
         parameters: {
             query?: never;
@@ -349,6 +367,23 @@ export interface paths {
         };
         /** Config Versions */
         get: operations["config_versions_api_config_versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/copilot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Copilot */
+        get: operations["copilot_api_copilot_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1170,6 +1205,56 @@ export interface components {
             /** Version Id */
             version_id: string;
         };
+        /**
+         * ConfigTogglesIn
+         * @description Partial update of dashboard toggle flags (omitted fields stay unchanged).
+         */
+        ConfigTogglesIn: {
+            /** Allocator Enabled */
+            allocator_enabled?: boolean | null;
+            /** Bypass Evidence Gates */
+            bypass_evidence_gates?: boolean | null;
+            /** Comment */
+            comment?: string | null;
+            /** Copilot Enabled */
+            copilot_enabled?: boolean | null;
+            /** Crisis Brake Enabled */
+            crisis_brake_enabled?: boolean | null;
+            /** Decay Enabled */
+            decay_enabled?: boolean | null;
+            /** Freeform Include No Setup */
+            freeform_include_no_setup?: boolean | null;
+            /** Freeform Shadow Enabled */
+            freeform_shadow_enabled?: boolean | null;
+            /** Incubation Enabled */
+            incubation_enabled?: boolean | null;
+            /** Macro Officer Enabled */
+            macro_officer_enabled?: boolean | null;
+        };
+        /**
+         * ConfigTogglesOut
+         * @description Point-and-click boolean switches for Phase 12/13 config flags.
+         */
+        ConfigTogglesOut: {
+            /** Allocator Enabled */
+            allocator_enabled: boolean;
+            /** Bypass Evidence Gates */
+            bypass_evidence_gates: boolean;
+            /** Copilot Enabled */
+            copilot_enabled: boolean;
+            /** Crisis Brake Enabled */
+            crisis_brake_enabled: boolean;
+            /** Decay Enabled */
+            decay_enabled: boolean;
+            /** Freeform Include No Setup */
+            freeform_include_no_setup: boolean;
+            /** Freeform Shadow Enabled */
+            freeform_shadow_enabled: boolean;
+            /** Incubation Enabled */
+            incubation_enabled: boolean;
+            /** Macro Officer Enabled */
+            macro_officer_enabled: boolean;
+        };
         /** ConfigVersionOut */
         ConfigVersionOut: {
             /** Comment */
@@ -1185,6 +1270,24 @@ export interface components {
             id: string;
             /** Sha256 */
             sha256: string;
+        };
+        /**
+         * CopilotOut
+         * @description Read-only, secret-redacted Ops Co-Pilot briefing and optional Q&A answer.
+         */
+        CopilotOut: {
+            /** Answer */
+            answer?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Headline */
+            headline: string;
+            /** Markdown */
+            markdown: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: string;
+            };
         };
         /** Costs */
         Costs: {
@@ -2708,6 +2811,59 @@ export interface operations {
             };
         };
     };
+    get_config_toggles_api_config_toggles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigTogglesOut"];
+                };
+            };
+        };
+    };
+    put_config_toggles_api_config_toggles_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigTogglesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigSaved"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldError"][];
+                };
+            };
+        };
+    };
     config_versions_api_config_versions_get: {
         parameters: {
             query?: never;
@@ -2724,6 +2880,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigVersionOut"][];
+                };
+            };
+        };
+    };
+    copilot_api_copilot_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopilotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

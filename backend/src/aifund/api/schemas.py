@@ -617,3 +617,42 @@ class FeatureOut(BaseModel):
     description: str
     categories: list[str] | None
     bounds: list[float] | None
+
+
+class ConfigTogglesOut(BaseModel):
+    """Point-and-click boolean switches for Phase 12/13 config flags."""
+
+    bypass_evidence_gates: bool
+    freeform_shadow_enabled: bool
+    freeform_include_no_setup: bool
+    decay_enabled: bool
+    crisis_brake_enabled: bool
+    allocator_enabled: bool
+    macro_officer_enabled: bool
+    incubation_enabled: bool
+    copilot_enabled: bool
+
+
+class ConfigTogglesIn(BaseModel):
+    """Partial update of dashboard toggle flags (omitted fields stay unchanged)."""
+
+    bypass_evidence_gates: bool | None = None
+    freeform_shadow_enabled: bool | None = None
+    freeform_include_no_setup: bool | None = None
+    decay_enabled: bool | None = None
+    crisis_brake_enabled: bool | None = None
+    allocator_enabled: bool | None = None
+    macro_officer_enabled: bool | None = None
+    incubation_enabled: bool | None = None
+    copilot_enabled: bool | None = None
+    comment: str | None = Field(default=None, max_length=200)
+
+
+class CopilotOut(BaseModel):
+    """Read-only, secret-redacted Ops Co-Pilot briefing and optional Q&A answer."""
+
+    enabled: bool
+    headline: str
+    markdown: str
+    metrics: dict[str, str]
+    answer: str | None = None

@@ -5,7 +5,7 @@ import type {
   AccountOut, BreakdownRow, CalibrationOut, RolloutOut, CommandOut, ChallengerComparison, CommitteeComparison, CrossAssetOut, ConfigOut, ConfigSaved, ConfigVersionOut, Costs, DecisionDossier,
   DecisionOut, EquityPoint, LLMUsageRow, LogLine, Me, Page, PositionOut, Summary, SystemOut, TradeDossier,
   TradeOut, VirtualTradeOut, RuleOut, RuleDetail, RuleIn, RuleCreated, RulebookVersionOut, RulebookDiff,
-  AuditRunOut, AuditRunDetail, FeatureOut,
+  AuditRunOut, AuditRunDetail, FeatureOut, ConfigTogglesIn, ConfigTogglesOut, CopilotOut,
 } from "./types";
 
 export const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/me"), retry: false });
@@ -143,10 +143,37 @@ export function useSaveConfig() {
     mutationFn: (body: { yaml: string; comment?: string }) => api.put<ConfigSaved>("/api/config", body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["config"] });
+      void qc.invalidateQueries({ queryKey: ["config-toggles"] });
       void qc.invalidateQueries({ queryKey: ["config-versions"] });
+      void qc.invalidateQueries({ queryKey: ["copilot"] });
+      void qc.invalidateQueries({ queryKey: ["system"] });
     },
   });
 }
+
+export const useConfigToggles = () =>
+  useQuery({ queryKey: ["config-toggles"], queryFn: () => api.get<ConfigTogglesOut>("/api/config/toggles") });
+
+export function useSaveConfigToggles() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ConfigTogglesIn) => api.put<ConfigSaved>("/api/config/toggles", body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["config-toggles"] });
+      void qc.invalidateQueries({ queryKey: ["config"] });
+      void qc.invalidateQueries({ queryKey: ["config-versions"] });
+      void qc.invalidateQueries({ queryKey: ["copilot"] });
+      void qc.invalidateQueries({ queryKey: ["system"] });
+    },
+  });
+}
+
+export const useCopilot = (q?: string) =>
+  useQuery({
+    queryKey: ["copilot", q ?? ""],
+    queryFn: () => api.get<CopilotOut>("/api/copilot", q ? { q } : undefined),
+    refetchInterval: 30_000,
+  });
 
 /** A queued command until the engine finishes it (the engine polls commands about once a second). */
 export const useCommandStatus = (id: string | null) =>

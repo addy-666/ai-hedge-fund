@@ -41,3 +41,6 @@ export type RulebookDiff = S["RulebookDiff"];
 export type AuditRunOut = S["AuditRunOut"];
 export type AuditRunDetail = S["AuditRunDetail"];
 export type FeatureOut = S["FeatureOut"];
+export type ConfigTogglesOut = S["ConfigTogglesOut"];
+export type ConfigTogglesIn = S["ConfigTogglesIn"];
+export type CopilotOut = S["CopilotOut"];
